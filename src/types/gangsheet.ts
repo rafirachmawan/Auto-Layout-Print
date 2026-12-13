@@ -46,6 +46,30 @@ export interface PresetRegion {
   h: number;
 }
 
+export interface PdfCropBoxPt {
+  left: number;
+  bottom: number;
+  right: number;
+  top: number;
+}
+
+export interface PdfSourceRef {
+  /** Original lossless PDF bytes (preserves 100% native DeviceCMYK, PowerClips, gradients, and vectors) */
+  pdfBytes: Uint8Array;
+  /** 0-based page index inside the source PDF */
+  pageIndex: number;
+  /** Tight bounding box in PDF points (origin bottom-left of source page) */
+  cropBoxPt: PdfCropBoxPt;
+}
+
+export interface CdrSourceRef {
+  /** Cached source .cdr token on local server */
+  token: string;
+  pageIndex: number;
+  /** CorelDRAW Shape.StaticID (0 = whole page) */
+  shapeStaticId: number;
+}
+
 export interface DesignItem {
   id: string;
   fileName: string;
@@ -74,6 +98,10 @@ export interface DesignItem {
   isVector?: boolean;
   /** Exact top-level group bounding boxes from CorelDRAW (.cdr) or .svg */
   presetRegions?: PresetRegion[];
+  /** Reference to original CMYK CorelDRAW object for lossless CMYK .cdr export */
+  cdrSource?: CdrSourceRef;
+  /** Reference to original lossless CMYK PDF page for pure CMYK vector PDF export (works on Linux VPS without CorelDRAW!) */
+  pdfSource?: PdfSourceRef;
 }
 
 export interface GangSheetConfig {

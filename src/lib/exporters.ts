@@ -1,4 +1,18 @@
-import { PDFDocument, PDFImage, degrees, rgb } from 'pdf-lib';
+import {
+  PDFDocument,
+  PDFEmbeddedPage,
+  PDFImage,
+  clip,
+  closePath,
+  concatTransformationMatrix,
+  degrees,
+  endPath,
+  lineTo,
+  moveTo,
+  popGraphicsState,
+  pushGraphicsState,
+  rgb,
+} from 'pdf-lib';
 import { DesignItem, GangSheetConfig, PackingResult } from '@/types/gangsheet';
 import { CM_TO_PT, cmToPxAtDpi } from '@/lib/units';
 import { extractNamespacedSvg, parseSvgMetadata } from '@/lib/svgVector';
@@ -29,22 +43,71 @@ export async function exportPdf1To1(
 
   const page = pdfDoc.addPage([pageWidthPt, pageHeightPt]);
 
-  // Embed each unique design PNG once (lossless RGB)
+  // Embed each unique source PDF page ONCE (avoiding 27x file bloat when a multi-design PDF
+  // is cropped into many pieces via Region Picker!) and each unique PNG once.
   const itemMap = new Map(items.map((item) => [item.id, item]));
   const embeddedImages = new Map<string, PDFImage>();
+  const loadedSourcePdfs = new Map<Uint8Array, PDFDocument>();
+  const embeddedSourcePages = new Map<
+    string,
+    { embPage: PDFEmbeddedPage; srcW: number; srcH: number }
+  >();
+  const pdfDocIdMap = new Map<Uint8Array, number>();
+  let nextPdfDocId = 0;
+
+  const getPdfPageKey = (bytes: Uint8Array, pageIndex: number) => {
+    let docId = pdfDocIdMap.get(bytes);
+    if (docId === undefined) {
+      docId = nextPdfDocId++;
+      pdfDocIdMap.set(bytes, docId);
+    }
+    return `${docId}_${pageIndex}`;
+  };
 
   for (const placed of result.placedItems) {
-    if (embeddedImages.has(placed.itemId)) continue;
     const item = itemMap.get(placed.itemId);
     if (!item) continue;
-    const bytes = await item.trimmedBlob.arrayBuffer();
-    const pdfImg = await pdfDoc.embedPng(bytes);
-    embeddedImages.set(placed.itemId, pdfImg);
+
+    const isFineRotated = (item.manualRotationDeg ?? 0) % 90 !== 0;
+    if (item.pdfSource && !isFineRotated) {
+      const pageKey = getPdfPageKey(
+        item.pdfSource.pdfBytes,
+        item.pdfSource.pageIndex
+      );
+      if (embeddedSourcePages.has(pageKey)) continue;
+
+      let srcPdf = loadedSourcePdfs.get(item.pdfSource.pdfBytes);
+      if (!srcPdf) {
+        srcPdf = await PDFDocument.load(item.pdfSource.pdfBytes, {
+          ignoreEncryption: true,
+        });
+        loadedSourcePdfs.set(item.pdfSource.pdfBytes, srcPdf);
+      }
+      const srcPage = srcPdf.getPage(item.pdfSource.pageIndex);
+      const [embPage] = await pdfDoc.embedPages([srcPage]);
+      embeddedSourcePages.set(pageKey, {
+        embPage,
+        srcW: embPage.width,
+        srcH: embPage.height,
+      });
+    } else {
+      if (embeddedImages.has(placed.itemId)) continue;
+      const bytes = await item.trimmedBlob.arrayBuffer();
+      const pdfImg = await pdfDoc.embedPng(bytes);
+      embeddedImages.set(placed.itemId, pdfImg);
+    }
+  }
+
+  if (config.mirrorExport) {
+    page.pushOperators(
+      pushGraphicsState(),
+      concatTransformationMatrix(-1, 0, 0, 1, pageWidthPt, 0)
+    );
   }
 
   for (const placed of result.placedItems) {
-    const pdfImg = embeddedImages.get(placed.itemId);
-    if (!pdfImg) continue;
+    const item = itemMap.get(placed.itemId);
+    if (!item) continue;
 
     const xPt = placed.xCm * CM_TO_PT;
     const wPt = placed.wCm * CM_TO_PT;
@@ -53,40 +116,100 @@ export async function exportPdf1To1(
     const bottomPt = topPt - hPt;
     const rot = placed.rotationDeg ?? (placed.rotated ? 90 : 0);
 
-    if (rot === 90) {
-      // 90° clockwise rotation
-      page.drawImage(pdfImg, {
-        x: xPt,
-        y: topPt,
-        width: hPt,
-        height: wPt,
-        rotate: degrees(-90),
-      });
-    } else if (rot === 180) {
-      // 180° rotation
-      page.drawImage(pdfImg, {
-        x: xPt + wPt,
-        y: topPt,
-        width: wPt,
-        height: hPt,
-        rotate: degrees(180),
-      });
-    } else if (rot === 270) {
-      // 270° clockwise (90° counter-clockwise) rotation
-      page.drawImage(pdfImg, {
-        x: xPt + wPt,
-        y: bottomPt,
-        width: hPt,
-        height: wPt,
-        rotate: degrees(90),
-      });
+    const isFineRotated = (item.manualRotationDeg ?? 0) % 90 !== 0;
+    if (item.pdfSource && !isFineRotated) {
+      const pageKey = getPdfPageKey(
+        item.pdfSource.pdfBytes,
+        item.pdfSource.pageIndex
+      );
+      const entry = embeddedSourcePages.get(pageKey);
+      if (!entry) continue;
+
+      const { embPage, srcW, srcH } = entry;
+      const cb = item.pdfSource.cropBoxPt;
+      const cbW = Math.max(0.5, cb.right - cb.left);
+      const cbH = Math.max(0.5, cb.top - cb.bottom);
+
+      // Clip to exact destination rectangle and draw the deduplicated CMYK Form XObject
+      page.pushOperators(
+        pushGraphicsState(),
+        moveTo(xPt, bottomPt),
+        lineTo(xPt + wPt, bottomPt),
+        lineTo(xPt + wPt, topPt),
+        lineTo(xPt, topPt),
+        closePath(),
+        clip(),
+        endPath()
+      );
+
+      if (rot === 90) {
+        const sx = hPt / cbW;
+        const sy = wPt / cbH;
+        page.drawPage(embPage, {
+          x: xPt - cb.bottom * sy,
+          y: topPt + cb.left * sx,
+          width: srcW * sx,
+          height: srcH * sy,
+          rotate: degrees(-90),
+        });
+      } else if (rot === 180) {
+        const sx = wPt / cbW;
+        const sy = hPt / cbH;
+        page.drawPage(embPage, {
+          x: xPt + wPt + cb.left * sx,
+          y: topPt + cb.bottom * sy,
+          width: srcW * sx,
+          height: srcH * sy,
+          rotate: degrees(180),
+        });
+      } else if (rot === 270) {
+        const sx = hPt / cbW;
+        const sy = wPt / cbH;
+        page.drawPage(embPage, {
+          x: xPt + wPt + cb.bottom * sy,
+          y: bottomPt - cb.left * sx,
+          width: srcW * sx,
+          height: srcH * sy,
+          rotate: degrees(90),
+        });
+      } else {
+        const sx = wPt / cbW;
+        const sy = hPt / cbH;
+        page.drawPage(embPage, {
+          x: xPt - cb.left * sx,
+          y: bottomPt - cb.bottom * sy,
+          width: srcW * sx,
+          height: srcH * sy,
+        });
+      }
+
+      page.pushOperators(popGraphicsState());
     } else {
-      page.drawImage(pdfImg, {
-        x: xPt,
-        y: bottomPt,
-        width: wPt,
-        height: hPt,
-      });
+      const pdfImg = embeddedImages.get(placed.itemId);
+      if (!pdfImg) continue;
+
+      const drawOpts =
+        rot === 90
+          ? { x: xPt, y: topPt, width: hPt, height: wPt, rotate: degrees(-90) }
+          : rot === 180
+            ? {
+                x: xPt + wPt,
+                y: topPt,
+                width: wPt,
+                height: hPt,
+                rotate: degrees(180),
+              }
+            : rot === 270
+              ? {
+                  x: xPt + wPt,
+                  y: bottomPt,
+                  width: hPt,
+                  height: wPt,
+                  rotate: degrees(90),
+                }
+              : { x: xPt, y: bottomPt, width: wPt, height: hPt };
+
+      page.drawImage(pdfImg, drawOpts);
     }
 
     if (config.showCutMarks) {
@@ -102,14 +225,21 @@ export async function exportPdf1To1(
     }
   }
 
-  const pdfBytes = await pdfDoc.save();
+  if (config.mirrorExport) {
+    page.pushOperators(popGraphicsState());
+  }
+
+  // Disable PDF 1.5 compressed object streams so CorelDRAW, Illustrator, and RIP software
+  // always parse the classic xref table cleanly without corruption!
+  const pdfBytes = await pdfDoc.save({ useObjectStreams: false });
   const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
   const safeName = (config.clientName.trim() || 'gangsheet')
     .replace(/[^a-zA-Z0-9_-]+/g, '_')
     .toLowerCase();
+  const mirrorTag = config.mirrorExport ? '_mirror' : '';
   triggerDownload(
     blob,
-    `${safeName}_${config.rollWidthCm}x${Math.ceil(result.totalLengthCm)}cm_1to1.pdf`
+    `${safeName}_${config.rollWidthCm}x${Math.ceil(result.totalLengthCm)}cm_1to1${mirrorTag}.pdf`
   );
 }
 
@@ -372,4 +502,84 @@ ${defsSection}${contentGroup}
     blob,
     `${safeName}_${config.rollWidthCm}x${Math.ceil(result.totalLengthCm)}cm_vector_1to1${mirrorTag}.svg`
   );
+}
+
+/**
+ * Exports a native CMYK .cdr file via local CorelDRAW COM automation.
+ * Original CMYK fills, PowerClips, gradients, and vectors from source .cdr files
+ * are copied directly without RGB conversion or rasterization.
+ */
+export async function exportCdrNativeCmyk(
+  items: DesignItem[],
+  config: GangSheetConfig,
+  result: PackingResult
+): Promise<void> {
+  if (result.placedItems.length === 0 || result.totalLengthCm <= 0) {
+    throw new Error('Tidak ada desain yang tersusun untuk diekspor.');
+  }
+
+  const itemMap = new Map(items.map((item) => [item.id, item]));
+  const safeName = (config.clientName.trim() || 'gangsheet')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .toLowerCase();
+  const mirrorTag = config.mirrorExport ? '_mirror' : '';
+  const fileName = `${safeName}_${config.rollWidthCm}x${Math.ceil(result.totalLengthCm)}cm_cmyk_1to1${mirrorTag}.cdr`;
+
+  const formData = new FormData();
+  const attachedPngIds = new Set<string>();
+
+  const placements = result.placedItems.map((placed) => {
+    const item = itemMap.get(placed.itemId);
+    const isFineRotated = item && (item.manualRotationDeg ?? 0) % 90 !== 0;
+
+    // If item came from a .cdr and wasn't raster-rotated by a non-90° angle, use native CMYK CDR object!
+    const useNativeCdr = Boolean(item?.cdrSource && !isFineRotated);
+
+    if (!useNativeCdr && item && !attachedPngIds.has(item.id)) {
+      attachedPngIds.add(item.id);
+      formData.append(`png_${item.id}`, item.trimmedBlob, `${item.id}.png`);
+    }
+
+    const rot = placed.rotationDeg ?? (placed.rotated ? 90 : 0);
+    return {
+      itemId: placed.itemId,
+      xCm: placed.xCm,
+      yCm: placed.yCm,
+      wCm: placed.wCm,
+      hCm: placed.hCm,
+      rotationDeg: rot,
+      cdrSource: useNativeCdr ? item?.cdrSource : undefined,
+    };
+  });
+
+  formData.append(
+    'manifest',
+    JSON.stringify({
+      rollWidthCm: config.rollWidthCm,
+      totalLengthCm: result.totalLengthCm,
+      showCutMarks: config.showCutMarks,
+      mirrorExport: config.mirrorExport,
+      fileName,
+      placements,
+    })
+  );
+
+  const res = await fetch('/api/export-cdr', {
+    method: 'POST',
+    body: formData,
+  });
+
+  if (!res.ok) {
+    let errMsg = 'Gagal mengekspor file CDR CMYK.';
+    try {
+      const data = (await res.json()) as { error?: string };
+      if (data.error) errMsg = data.error;
+    } catch {
+      // ignore non-JSON error
+    }
+    throw new Error(errMsg);
+  }
+
+  const blob = await res.blob();
+  triggerDownload(blob, fileName);
 }

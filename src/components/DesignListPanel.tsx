@@ -149,13 +149,13 @@ export function DesignListPanel({
             {isProcessingFiles
               ? processingMessage || 'Memproses & auto-trim gambar...'
               : items.length > 0
-                ? 'Klik atau drag & drop PNG / SVG / CDR lagi'
-                : 'Drag & drop PNG, SVG (Vektor), atau CDR di sini'}
+                ? 'Klik atau drag & drop PDF (CMYK) / PNG / SVG / CDR'
+                : 'Drag & drop PDF (CMYK), PNG, SVG, atau CDR di sini'}
           </span>
           <input
             id={inputId}
             type="file"
-            accept=".png,.svg,.cdr,image/png,image/svg+xml"
+            accept=".pdf,.png,.svg,.cdr,application/pdf,image/png,image/svg+xml"
             multiple
             className="sr-only"
             onChange={(e) => {
@@ -167,35 +167,37 @@ export function DesignListPanel({
           />
         </label>
 
-        {/* Ambil langsung dari seleksi aktif di CorelDRAW */}
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-2">
-          <button
-            type="button"
-            disabled={isProcessingFiles}
-            onClick={() =>
-              onImportCorelSelection(
-                splitCorelSelection ? 'separate' : 'merged'
-              )
-            }
-            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-          >
-            <MousePointerClick className="h-3.5 w-3.5" />
-            Ambil Seleksi CorelDRAW
-          </button>
+        {/* Ambil langsung dari seleksi aktif di CorelDRAW (aktif jika NEXT_PUBLIC_ENABLE_COREL_SELECTION=true) */}
+        {process.env.NEXT_PUBLIC_ENABLE_COREL_SELECTION !== 'false' && (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-2">
+            <button
+              type="button"
+              disabled={isProcessingFiles}
+              onClick={() =>
+                onImportCorelSelection(
+                  splitCorelSelection ? 'separate' : 'merged'
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+            >
+              <MousePointerClick className="h-3.5 w-3.5" />
+              Ambil Seleksi CorelDRAW
+            </button>
 
-          <label
-            className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-emerald-900 select-none"
-            title="Jika memilih beberapa objek/grup sekaligus di CorelDRAW, pisahkan masing-masing jadi item desain sendiri"
-          >
-            <input
-              type="checkbox"
-              checked={splitCorelSelection}
-              onChange={(e) => setSplitCorelSelection(e.target.checked)}
-              className="h-3.5 w-3.5 rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500"
-            />
-            <span>Pisah per objek/grup</span>
-          </label>
-        </div>
+            <label
+              className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-emerald-900 select-none"
+              title="Jika memilih beberapa objek/grup sekaligus di CorelDRAW, pisahkan masing-masing jadi item desain sendiri"
+            >
+              <input
+                type="checkbox"
+                checked={splitCorelSelection}
+                onChange={(e) => setSplitCorelSelection(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500"
+              />
+              <span>Pisah per objek/grup</span>
+            </label>
+          </div>
+        )}
 
         <div className="mt-2 flex items-start gap-2 rounded-lg bg-slate-50 px-2.5 py-2 text-[11px] leading-snug text-slate-500">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-500" />
@@ -289,11 +291,15 @@ export function DesignListPanel({
                               >
                                 {item.fileName}
                               </p>
-                              {item.isVector && (
+                              {item.pdfSource ? (
+                                <span className="shrink-0 rounded bg-purple-100 px-1 py-0.5 text-[9px] font-bold uppercase text-purple-700">
+                                  PDF CMYK
+                                </span>
+                              ) : item.isVector ? (
                                 <span className="shrink-0 rounded bg-emerald-100 px-1 py-0.5 text-[9px] font-bold uppercase text-emerald-700">
                                   Vektor
                                 </span>
-                              )}
+                              ) : null}
                             </div>
                             <p className="truncate text-[10px] tabular-nums text-slate-500">
                               {item.trimmedPx.w}×{item.trimmedPx.h}px • T:{' '}
@@ -755,74 +761,6 @@ export function DesignListPanel({
               />
               <span>Mirror horizontal (khusus cutting Polyflex / Reflektif)</span>
             </label>
-          </div>
-        </div>
-      </div>
-
-      {/* Section 3: Info Klien & Harga (Opsional) */}
-      <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-        <div className="mb-3 flex items-center gap-2">
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-600 text-[11px] font-bold text-white">
-            3
-          </span>
-          <h2 className="text-sm font-semibold text-slate-900">
-            Info Klien &amp; Harga (Opsional)
-          </h2>
-        </div>
-
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <div>
-            <label className="block text-[11px] font-medium text-slate-600">
-              Nama Klien / Order
-            </label>
-            <input
-              type="text"
-              placeholder="cth: Vendor Baju - 8-3"
-              value={config.clientName}
-              onChange={(e) => onUpdateConfig({ clientName: e.target.value })}
-              className="mt-1 h-8 w-full rounded-md border border-slate-300 px-2.5 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-medium text-slate-600">
-              No. WhatsApp
-            </label>
-            <input
-              type="text"
-              placeholder="6281234567890"
-              value={config.clientWhatsapp}
-              onChange={(e) =>
-                onUpdateConfig({ clientWhatsapp: e.target.value })
-              }
-              className="mt-1 h-8 w-full rounded-md border border-slate-300 px-2.5 text-xs tabular-nums text-slate-800 focus:border-blue-500 focus:outline-none"
-            />
-          </div>
-
-          <div className="sm:col-span-2">
-            <label className="block text-[11px] font-medium text-slate-600">
-              Harga per Meter
-            </label>
-            <div className="relative mt-1">
-              <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-400">
-                Rp
-              </span>
-              <input
-                type="number"
-                min={0}
-                step={1000}
-                value={config.pricePerMeter}
-                onChange={(e) =>
-                  onUpdateConfig({
-                    pricePerMeter: Math.max(
-                      0,
-                      parseInt(e.target.value, 10) || 0
-                    ),
-                  })
-                }
-                className="h-8 w-full rounded-md border border-slate-300 pl-8 pr-2.5 text-xs tabular-nums text-slate-800 focus:border-blue-500 focus:outline-none"
-              />
-            </div>
           </div>
         </div>
       </div>

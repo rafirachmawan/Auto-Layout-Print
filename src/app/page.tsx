@@ -7,11 +7,12 @@ import { PreviewCanvasPanel } from '@/components/PreviewCanvasPanel';
 import { RegionPickerModal } from '@/components/RegionPickerModal';
 import { useGangSheetWorker } from '@/hooks/useGangSheetWorker';
 import { readPngEmbeddedDpi, rotatePngBlobByAngle } from '@/lib/autoTrim';
+import { exportCdrNativeCmyk, exportPdf1To1 } from '@/lib/exporters';
 import {
-  exportPdf1To1,
-  exportPng300Dpi,
-  exportSvgVector1To1,
-} from '@/lib/exporters';
+  computeCroppedPdfBoxPt,
+  computePdfCropBoxPt,
+  renderPdfToPageEntries,
+} from '@/lib/pdfVector';
 import {
   computeCroppedViewBox,
   cropRegionToPngFile,
@@ -25,7 +26,6 @@ import {
   rasterizeSvgToPng,
 } from '@/lib/svgVector';
 import {
-  buildWhatsappSummary,
   calculateDpi,
   calculateHeightFromWidth,
   DEFAULT_DPI,
@@ -34,10 +34,12 @@ import {
   pxToCmAtDpi,
 } from '@/lib/units';
 import {
+  CdrSourceRef,
   DesignItem,
   GangSheetConfig,
   PackableItem,
   PackingResult,
+  PdfSourceRef,
   PresetRegion,
   RotationDeg,
 } from '@/types/gangsheet';
@@ -52,7 +54,7 @@ const INITIAL_CONFIG: GangSheetConfig = {
   allowRotation: true,
   showCutMarks: false,
   mirrorExport: false,
-  pricePerMeter: 45000,
+  pricePerMeter: 0,
   clientName: '',
   clientWhatsapp: '',
 };
@@ -79,8 +81,7 @@ export default function HomePage() {
   const [processingMessage, setProcessingMessage] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
-  const [isExportingPng, setIsExportingPng] = useState(false);
-  const [isExportingSvg, setIsExportingSvg] = useState(false);
+  const [isExportingCdr, setIsExportingCdr] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [regionPickerItem, setRegionPickerItem] = useState<DesignItem | null>(
     null
@@ -180,11 +181,13 @@ export default function HomePage() {
         const lowerName = file.name.toLowerCase();
         const isPng = file.type === 'image/png' || lowerName.endsWith('.png');
         const isCdr = lowerName.endsWith('.cdr');
+        const isPdf =
+          file.type === 'application/pdf' || lowerName.endsWith('.pdf');
         const isSvg =
           file.type === 'image/svg+xml' || lowerName.endsWith('.svg');
-        if (!isPng && !isCdr && !isSvg) {
+        if (!isPng && !isCdr && !isSvg && !isPdf) {
           errors.push(
-            `${file.name}: hanya mendukung format .png, .svg, atau .cdr`
+            `${file.name}: hanya mendukung format .pdf, .png, .svg, atau .cdr`
           );
           continue;
         }
@@ -210,15 +213,20 @@ export default function HomePage() {
           vectorSvg?: string;
           vectorBaseViewBox?: { x: number; y: number; w: number; h: number };
           rawGroups?: NormalizedGroupRegion[];
+          cdrSource?: CdrSourceRef;
+          pdfPageMeta?: {
+            pdfBytes: Uint8Array;
+            pageIndex: number;
+            pageWpt: number;
+            pageHpt: number;
+          };
         }> = [];
         const conversionErrors: string[] = [];
 
         for (const file of validFiles) {
           const lower = file.name.toLowerCase();
           if (lower.endsWith('.cdr')) {
-            setProcessingMessage(
-              `Mengonversi ${file.name} via CorelDRAW (300 DPI)...`
-            );
+            setProcessingMessage(`Mengonversi ${file.name}...`);
             const formData = new FormData();
             formData.append('file', file);
 
@@ -230,9 +238,11 @@ export default function HomePage() {
               engine?: string;
               files?: Array<{
                 fileName: string;
-                base64: string;
+                base64?: string;
+                svgText?: string;
                 widthCm?: number;
                 exportDpi?: number;
+                cdrSource?: CdrSourceRef;
                 groups?: NormalizedGroupRegion[];
               }>;
               error?: string;
@@ -246,6 +256,27 @@ export default function HomePage() {
             }
 
             for (const converted of data.files) {
+              if (!converted.base64 && converted.svgText) {
+                // Fast SVG-only path (Inkscape): rasterize preview & extract SVG groups in browser
+                const { pngFile, meta } = await rasterizeSvgToPng(
+                  converted.svgText,
+                  converted.fileName
+                );
+                const svgGroups = extractSvgGroupRegions(
+                  converted.svgText,
+                  meta.viewBox
+                );
+                pngEntriesToProcess.push({
+                  file: pngFile,
+                  preferredWidthCm: meta.widthCm,
+                  vectorSvg: converted.svgText,
+                  vectorBaseViewBox: meta.viewBox,
+                  rawGroups: svgGroups,
+                });
+                continue;
+              }
+
+              if (!converted.base64) continue;
               const binaryStr = atob(converted.base64);
               const bytes = new Uint8Array(binaryStr.length);
               for (let idx = 0; idx < binaryStr.length; idx++) {
@@ -261,7 +292,24 @@ export default function HomePage() {
                   converted.widthCm && converted.widthCm > 0
                     ? converted.widthCm
                     : undefined,
+                vectorSvg: converted.svgText,
                 rawGroups: converted.groups,
+                cdrSource: converted.cdrSource,
+              });
+            }
+          } else if (lower.endsWith('.pdf') || file.type === 'application/pdf') {
+            setProcessingMessage(`Membaca halaman PDF CMYK ${file.name}...`);
+            const pdfEntries = await renderPdfToPageEntries(file);
+            for (const pe of pdfEntries) {
+              pngEntriesToProcess.push({
+                file: pe.pngFile,
+                preferredWidthCm: pe.widthCm,
+                pdfPageMeta: {
+                  pdfBytes: pe.pdfBytes,
+                  pageIndex: pe.pageIndex,
+                  pageWpt: pe.pageWpt,
+                  pageHpt: pe.pageHpt,
+                },
               });
             }
           } else if (lower.endsWith('.svg') || file.type === 'image/svg+xml') {
@@ -310,6 +358,8 @@ export default function HomePage() {
             vectorSvg,
             vectorBaseViewBox,
             rawGroups,
+            cdrSource,
+            pdfPageMeta,
           } = pngEntriesToProcess[idx];
 
           setProcessingMessage(
@@ -346,8 +396,13 @@ export default function HomePage() {
 
             let vectorViewBox;
             if (vectorSvg) {
+              const expectedAspect =
+                trimmed.originalPx.h > 0
+                  ? trimmed.originalPx.w / trimmed.originalPx.h
+                  : undefined;
               const baseVb =
-                vectorBaseViewBox ?? measureSvgContentMeta(vectorSvg).viewBox;
+                vectorBaseViewBox ??
+                measureSvgContentMeta(vectorSvg, expectedAspect).viewBox;
               vectorViewBox = computeTrimmedViewBox(
                 baseVb,
                 trimmed.originalPx,
@@ -390,6 +445,20 @@ export default function HomePage() {
               }
             }
 
+            let pdfSource: PdfSourceRef | undefined;
+            if (pdfPageMeta) {
+              pdfSource = {
+                pdfBytes: pdfPageMeta.pdfBytes,
+                pageIndex: pdfPageMeta.pageIndex,
+                cropBoxPt: computePdfCropBoxPt(
+                  pdfPageMeta.pageWpt,
+                  pdfPageMeta.pageHpt,
+                  trimmed.originalPx,
+                  trimmed.trimBox
+                ),
+              };
+            }
+
             processed.push({
               id: `item_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
               fileName: file.name,
@@ -402,14 +471,17 @@ export default function HomePage() {
               lockOrientation: false,
               manualRotationDeg: 0,
               dpi,
-              dpiWarning: vectorSvg ? false : dpi < LOW_DPI_THRESHOLD,
+              dpiWarning:
+                vectorSvg || pdfSource ? false : dpi < LOW_DPI_THRESHOLD,
               trimmedBlob: trimmed.trimmedBlob,
               objectUrl: URL.createObjectURL(trimmed.trimmedBlob),
               alphaMask: trimmed.alphaMask,
               vectorSvg,
               vectorViewBox,
-              isVector: Boolean(vectorSvg),
+              isVector: Boolean(vectorSvg || pdfSource),
               presetRegions,
+              cdrSource,
+              pdfSource,
             });
           } catch (fileErr) {
             const msg =
@@ -797,6 +869,32 @@ export default function HomePage() {
               );
             }
 
+            let pdfSource: PdfSourceRef | undefined;
+            if (sourceItem.pdfSource) {
+              const regionBoxPt = computeCroppedPdfBoxPt(
+                sourceItem.pdfSource.cropBoxPt,
+                sourceItem.trimmedPx.w,
+                sourceItem.trimmedPx.h,
+                reg
+              );
+              const trimmedBoxPt = computeCroppedPdfBoxPt(
+                regionBoxPt,
+                trimmed.originalPx.w,
+                trimmed.originalPx.h,
+                {
+                  x: trimmed.trimBox.minX,
+                  y: trimmed.trimBox.minY,
+                  w: trimmed.trimmedPx.w,
+                  h: trimmed.trimmedPx.h,
+                }
+              );
+              pdfSource = {
+                pdfBytes: sourceItem.pdfSource.pdfBytes,
+                pageIndex: sourceItem.pdfSource.pageIndex,
+                cropBoxPt: trimmedBoxPt,
+              };
+            }
+
             const item: DesignItem = {
               id: `item_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
               fileName: partName,
@@ -809,15 +907,17 @@ export default function HomePage() {
               lockOrientation: false,
               manualRotationDeg: 0,
               dpi,
-              dpiWarning: sourceItem.vectorSvg
-                ? false
-                : dpi < LOW_DPI_THRESHOLD,
+              dpiWarning:
+                sourceItem.vectorSvg || pdfSource
+                  ? false
+                  : dpi < LOW_DPI_THRESHOLD,
               trimmedBlob: trimmed.trimmedBlob,
               objectUrl: URL.createObjectURL(trimmed.trimmedBlob),
               alphaMask: trimmed.alphaMask,
               vectorSvg: sourceItem.vectorSvg,
               vectorViewBox,
-              isVector: Boolean(sourceItem.vectorSvg),
+              isVector: Boolean(sourceItem.vectorSvg || pdfSource),
+              pdfSource,
             };
             return item;
           })
@@ -886,58 +986,21 @@ export default function HomePage() {
     }
   }, [items, config, result]);
 
-  const handleExportPng = useCallback(async () => {
+  const handleExportCdr = useCallback(async () => {
     setExportError(null);
-    setIsExportingPng(true);
+    setIsExportingCdr(true);
     try {
-      await exportPng300Dpi(items, config, result);
-    } catch (err) {
-      setExportError(
-        err instanceof Error ? err.message : 'Gagal mengekspor PNG 300 DPI.'
-      );
-    } finally {
-      setIsExportingPng(false);
-    }
-  }, [items, config, result]);
-
-  const handleExportSvg = useCallback(async () => {
-    setExportError(null);
-    setIsExportingSvg(true);
-    try {
-      await exportSvgVector1To1(items, config, result);
+      await exportCdrNativeCmyk(items, config, result);
     } catch (err) {
       setExportError(
         err instanceof Error
           ? err.message
-          : 'Gagal mengekspor SVG Vektor 1:1.'
+          : 'Gagal mengekspor CDR CMYK 1:1.'
       );
     } finally {
-      setIsExportingSvg(false);
+      setIsExportingCdr(false);
     }
   }, [items, config, result]);
-
-  const handleCopyWhatsapp = useCallback(async (): Promise<boolean> => {
-    const text = buildWhatsappSummary(config, items, result);
-    try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(text);
-        return true;
-      }
-      // Fallback for non-HTTPS LAN access (e.g. http://192.168.x.x:3000)
-      const textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.focus();
-      textarea.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(textarea);
-      return ok;
-    } catch {
-      return false;
-    }
-  }, [config, items, result]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-50 text-slate-900">
@@ -992,13 +1055,10 @@ export default function HomePage() {
             config={config}
             result={result}
             isExportingPdf={isExportingPdf}
-            isExportingPng={isExportingPng}
-            isExportingSvg={isExportingSvg}
+            isExportingCdr={isExportingCdr}
             exportError={exportError}
             onExportPdf={handleExportPdf}
-            onExportPng={handleExportPng}
-            onExportSvg={handleExportSvg}
-            onCopyWhatsapp={handleCopyWhatsapp}
+            onExportCdr={handleExportCdr}
           />
         </div>
       </main>

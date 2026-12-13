@@ -114,9 +114,22 @@ export function computeTrimmedViewBox(
  * using an off-screen DOM mount + getBBox(). This automatically rescues SVGs
  * exported from CorelDRAW where artwork sits outside the page viewBox (e.g. negative X/Y).
  */
-export function measureSvgContentMeta(svgText: string): ParsedSvgMeta {
+export function measureSvgContentMeta(
+  svgText: string,
+  expectedAspect?: number
+): ParsedSvgMeta {
   const baseMeta = parseSvgMetadata(svgText);
   if (typeof document === 'undefined') return baseMeta;
+
+  // If the declared SVG viewBox already matches the exact rendered PNG aspect ratio
+  // (e.g. CorelDRAW cdrSelection SVG export with PowerClip), keep it as-is so
+  // unclipped PowerClip polygons don't distort the aspect ratio via getBBox().
+  if (expectedAspect && expectedAspect > 0 && baseMeta.viewBox.h > 0) {
+    const declaredAspect = baseMeta.viewBox.w / baseMeta.viewBox.h;
+    if (Math.abs(declaredAspect - expectedAspect) / expectedAspect < 0.04) {
+      return baseMeta;
+    }
+  }
 
   const host = document.createElement('div');
   host.style.position = 'fixed';
@@ -152,6 +165,20 @@ export function measureSvgContentMeta(svgText: string): ParsedSvgMeta {
       bbox.width > 0 &&
       bbox.height > 0
     ) {
+      // Check if artwork already sits inside baseMeta.viewBox and bbox only exceeds it
+      // because of unclipped PowerClip/clip-path elements
+      const vb = baseMeta.viewBox;
+      const intersectsVb =
+        bbox.x < vb.x + vb.w &&
+        bbox.x + bbox.width > vb.x &&
+        bbox.y < vb.y + vb.h &&
+        bbox.y + bbox.height > vb.y;
+      const hasClipPath = svgNode.querySelector('clipPath, [clip-path]') !== null;
+      const exceedsVb = bbox.width > vb.w * 1.02 || bbox.height > vb.h * 1.02;
+      if (intersectsVb && hasClipPath && exceedsVb) {
+        return baseMeta;
+      }
+
       // Add a tiny 0.5% padding so strokes on outer edges are never clipped
       const padX = bbox.width * 0.005;
       const padY = bbox.height * 0.005;
@@ -411,8 +438,11 @@ export function extractNamespacedSvg(
   svgText: string,
   prefix: string
 ): NamespacedSvgContent {
+  const cleanedSvg = svgText
+    .replace(/^\uFEFF/, '')
+    .replace(/<\?xml[\s\S]*?\?>\s*/i, '');
   const parser = new DOMParser();
-  const doc = parser.parseFromString(svgText, 'image/svg+xml');
+  const doc = parser.parseFromString(cleanedSvg, 'image/svg+xml');
   const svgEl = doc.documentElement;
 
   const serializer = new XMLSerializer();
@@ -429,39 +459,117 @@ export function extractNamespacedSvg(
     }
   });
 
-  // 2. Collect and prefix CSS class names from <style> blocks (e.g. CorelDRAW .fil0, .str0)
-  const classNames = new Set<string>();
-  const styleBlocks: string[] = [];
+  // 2. Parse CSS class rules from <style> blocks (e.g. CorelDRAW .fil0, .str0, .fnt0)
+  //    and INLINE them directly onto elements as presentation attributes / style properties
+  //    so CorelDRAW, Illustrator, and cutting software never lose colors or turn shapes black!
+  const classRuleMap = new Map<string, Array<[string, string]>>();
+  const remainingStyleBlocks: string[] = [];
   const styleEls = Array.from(svgEl.querySelectorAll('style'));
 
   for (const st of styleEls) {
     let css = st.textContent ?? '';
-    // Match class selectors like .fil0, .str1
-    css = css.replace(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g, (_m, cls: string) => {
-      classNames.add(cls);
-      return `.${prefix}_${cls}`;
-    });
-    // Rewrite url(#id) inside CSS
+    // Rewrite url(#id) inside CSS first
     css = css.replace(/url\(\s*#([^)\s]+)\s*\)/g, (_m, id: string) => {
       const mapped = idMap.get(id);
       return mapped ? `url(#${mapped})` : `url(#${id})`;
     });
-    styleBlocks.push(css);
+    // Rewrite url("#FontID0") inside @font-face
+    css = css.replace(/url\(\s*["']#([^"')]+)["']\s*\)/g, (_m, id: string) => {
+      const mapped = idMap.get(id);
+      return mapped ? `url("#${mapped}")` : `url("#${id}")`;
+    });
+
+    // Extract .className { prop: val; ... } rules
+    const leftover = css.replace(
+      /\.([a-zA-Z_-][a-zA-Z0-9_-]*)\s*\{([^}]*)\}/g,
+      (_match, cls: string, body: string) => {
+        const decls: Array<[string, string]> = [];
+        for (const part of body.split(';')) {
+          const colon = part.indexOf(':');
+          if (colon === -1) continue;
+          const prop = part.slice(0, colon).trim();
+          const val = part.slice(colon + 1).trim();
+          if (prop && val) {
+            decls.push([prop, val]);
+          }
+        }
+        if (decls.length > 0) {
+          const existing = classRuleMap.get(cls) ?? [];
+          classRuleMap.set(cls, [...existing, ...decls]);
+        }
+        return '';
+      }
+    );
+
+    const trimmedLeftover = leftover.trim();
+    if (trimmedLeftover) {
+      remainingStyleBlocks.push(trimmedLeftover);
+    }
     st.parentNode?.removeChild(st);
   }
 
-  // Rewrite class="..." attributes on all elements
-  if (classNames.size > 0) {
+  // Apply parsed class declarations directly as SVG attributes (and style fallback) on every element
+  const DIRECT_SVG_ATTRS = new Set([
+    'fill',
+    'fill-opacity',
+    'fill-rule',
+    'stroke',
+    'stroke-width',
+    'stroke-opacity',
+    'stroke-linecap',
+    'stroke-linejoin',
+    'stroke-miterlimit',
+    'stroke-dasharray',
+    'stroke-dashoffset',
+    'opacity',
+    'font-family',
+    'font-size',
+    'font-weight',
+    'font-style',
+    'text-anchor',
+    'clip-path',
+    'mask',
+  ]);
+
+  if (classRuleMap.size > 0) {
     svgEl.querySelectorAll('[class]').forEach((el) => {
       const raw = el.getAttribute('class') ?? '';
-      const updated = raw
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((c) => (classNames.has(c) ? `${prefix}_${c}` : c))
-        .join(' ');
-      el.setAttribute('class', updated);
+      const tokens = raw.split(/\s+/).filter(Boolean);
+      const unmapped: string[] = [];
+      const extraStyles: string[] = [];
+
+      for (const tok of tokens) {
+        const decls = classRuleMap.get(tok);
+        if (!decls) {
+          unmapped.push(tok);
+          continue;
+        }
+        for (const [prop, val] of decls) {
+          if (DIRECT_SVG_ATTRS.has(prop)) {
+            if (!el.hasAttribute(prop)) {
+              el.setAttribute(prop, val);
+            }
+          } else {
+            extraStyles.push(`${prop}:${val}`);
+          }
+        }
+      }
+
+      if (extraStyles.length > 0) {
+        const prevStyle = (el.getAttribute('style') ?? '').trim();
+        const sep = prevStyle && !prevStyle.endsWith(';') ? ';' : '';
+        el.setAttribute('style', `${prevStyle}${sep}${extraStyles.join(';')}`);
+      }
+
+      if (unmapped.length > 0) {
+        el.setAttribute('class', unmapped.join(' '));
+      } else {
+        el.removeAttribute('class');
+      }
     });
   }
+
+  const styleBlocks = remainingStyleBlocks;
 
   // Rewrite url(#id) and href/#id references on all elements
   if (idMap.size > 0) {

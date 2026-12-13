@@ -2,11 +2,8 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Check,
-  Copy,
   Download,
-  FileCode2,
-  FileImage,
+  Layers,
   Maximize2,
   Moon,
   Sun,
@@ -14,21 +11,16 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { DesignItem, GangSheetConfig, PackingResult } from '@/types/gangsheet';
-import { formatRupiah } from '@/lib/units';
-import { MAX_CLIENT_PNG_LENGTH_CM } from '@/lib/exporters';
 
 interface PreviewCanvasPanelProps {
   items: DesignItem[];
   config: GangSheetConfig;
   result: PackingResult;
   isExportingPdf: boolean;
-  isExportingPng: boolean;
-  isExportingSvg: boolean;
+  isExportingCdr: boolean;
   exportError: string | null;
   onExportPdf: () => void;
-  onExportPng: () => void;
-  onExportSvg: () => void;
-  onCopyWhatsapp: () => Promise<boolean>;
+  onExportCdr: () => void;
 }
 
 const RULER_SIZE = 28; // px for top and left cm rulers
@@ -38,13 +30,10 @@ export function PreviewCanvasPanel({
   config,
   result,
   isExportingPdf,
-  isExportingPng,
-  isExportingSvg,
+  isExportingCdr,
   exportError,
   onExportPdf,
-  onExportPng,
-  onExportSvg,
-  onCopyWhatsapp,
+  onExportCdr,
 }: PreviewCanvasPanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -61,7 +50,6 @@ export function PreviewCanvasPanel({
     panX: 0,
     panY: 0,
   });
-  const [copiedWa, setCopiedWa] = useState(false);
   const [darkSheetBg, setDarkSheetBg] = useState(false);
 
   // Load images for preview canvas into cache
@@ -408,16 +396,6 @@ export function PreviewCanvasPanel({
     setIsPanning(false);
   };
 
-  const handleCopyWaClick = async () => {
-    const ok = await onCopyWhatsapp();
-    if (ok) {
-      setCopiedWa(true);
-      setTimeout(() => setCopiedWa(false), 2000);
-    }
-  };
-
-  const pngBlockedByLength = result.totalLengthCm > MAX_CLIENT_PNG_LENGTH_CM;
-
   return (
     <section className="flex h-full flex-col bg-slate-100">
       {/* Header Statistik */}
@@ -462,20 +440,6 @@ export function PreviewCanvasPanel({
               {result.efficiencyPercent.toFixed(1)}%
             </p>
           </div>
-
-          {config.pricePerMeter > 0 && (
-            <>
-              <div className="h-7 w-px bg-slate-200" />
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  Estimasi Tagihan
-                </p>
-                <p className="text-sm font-bold text-blue-700">
-                  {formatRupiah(result.estimatedPrice)}
-                </p>
-              </div>
-            </>
-          )}
         </div>
 
         {/* Zoom Controls */}
@@ -584,69 +548,34 @@ export function PreviewCanvasPanel({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={result.totalItemsPlaced === 0 || isExportingPdf}
-              onClick={onExportPdf}
-              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-            >
-              <Download className="h-4 w-4" />
-              {isExportingPdf
-                ? 'Menyusun PDF...'
-                : 'Download PDF Siap Cetak (1:1)'}
-            </button>
-
-            <button
-              type="button"
-              disabled={result.totalItemsPlaced === 0 || isExportingSvg}
-              title="Ekspor SVG Vektor 1:1 (siap buka di CorelDRAW / mesin cutting Polyflex & Reflektif)"
-              onClick={onExportSvg}
-              className="inline-flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <FileCode2 className="h-4 w-4" />
-              {isExportingSvg ? 'Menyusun SVG...' : 'Download SVG Vektor (1:1)'}
-            </button>
-
-            <button
-              type="button"
-              disabled={
-                result.totalItemsPlaced === 0 ||
-                isExportingPng ||
-                pngBlockedByLength
-              }
-              title={
-                pngBlockedByLength
-                  ? `Panjang > ${MAX_CLIENT_PNG_LENGTH_CM} cm, gunakan Download PDF 1:1`
-                  : 'Ekspor PNG 300 DPI'
-              }
-              onClick={onExportPng}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <FileImage className="h-4 w-4" />
-              {isExportingPng ? 'Merender PNG...' : 'Download PNG 300 DPI'}
-            </button>
-          </div>
-
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={result.totalItemsPlaced === 0}
-            onClick={handleCopyWaClick}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={result.totalItemsPlaced === 0 || isExportingPdf}
+            title="Ekspor PDF Vektor CMYK 1:1 (100% warna CMYK & vektor utuh, jalan di VPS Linux tanpa CorelDRAW)"
+            onClick={onExportPdf}
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
           >
-            {copiedWa ? (
-              <>
-                <Check className="h-4 w-4" />
-                Tersalin!
-              </>
-            ) : (
-              <>
-                <Copy className="h-4 w-4" />
-                Salin Rincian ke WhatsApp
-              </>
-            )}
+            <Download className="h-4 w-4" />
+            {isExportingPdf
+              ? 'Menyusun PDF CMYK...'
+              : 'Download PDF Vektor CMYK (1:1)'}
           </button>
+
+          {process.env.NEXT_PUBLIC_ENABLE_COREL_SELECTION !== 'false' && (
+            <button
+              type="button"
+              disabled={result.totalItemsPlaced === 0 || isExportingCdr}
+              title="Ekspor file .cdr asli (100% warna CMYK, PowerClip & vektor utuh via CorelDRAW lokal)"
+              onClick={onExportCdr}
+              className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+            >
+              <Layers className="h-4 w-4" />
+              {isExportingCdr
+                ? 'Menyusun CDR CMYK...'
+                : 'Download CDR Asli (CMYK 1:1)'}
+            </button>
+          )}
         </div>
       </div>
     </section>

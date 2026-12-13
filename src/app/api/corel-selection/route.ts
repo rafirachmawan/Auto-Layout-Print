@@ -25,10 +25,38 @@ interface SelectionScriptResult {
   error?: string;
 }
 
+async function readSvgFileSmart(filePath: string): Promise<string> {
+  const buf = await fs.readFile(filePath);
+  let text: string;
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    text = buf.toString('utf16le').replace(/^\uFEFF/, '');
+  } else if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    const swapped = Buffer.allocUnsafe(buf.length - 2);
+    for (let i = 2; i + 1 < buf.length; i += 2) {
+      swapped[i - 2] = buf[i + 1];
+      swapped[i - 1] = buf[i];
+    }
+    text = swapped.toString('utf16le');
+  } else {
+    text = buf.toString('utf8').replace(/^\uFEFF/, '');
+  }
+  return text.replace(/<\?xml[\s\S]*?\?>\s*/i, '');
+}
+
 export async function POST(request: NextRequest) {
   let tempDir: string | null = null;
 
   try {
+    if (process.platform !== 'win32') {
+      return NextResponse.json(
+        {
+          error:
+            'Fitur Ambil Seleksi CorelDRAW hanya tersedia saat aplikasi berjalan lokal di Windows dengan CorelDRAW terbuka.',
+        },
+        { status: 400 }
+      );
+    }
+
     let mode: 'merged' | 'separate' = 'merged';
     try {
       const body = (await request.json()) as { mode?: string };
@@ -117,7 +145,7 @@ export async function POST(request: NextRequest) {
         let svgText: string | undefined;
         if (f.svgPath) {
           try {
-            svgText = await fs.readFile(f.svgPath, 'utf8');
+            svgText = await readSvgFileSmart(f.svgPath);
           } catch {
             svgText = undefined;
           }
