@@ -16,6 +16,7 @@
 # next.js
 /.next/
 /out/
+/Auto-Gang-Sheet-Portable/
 
 # production
 /build
