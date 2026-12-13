@@ -1,6 +1,6 @@
 export type RollPreset = '60' | '30' | '110' | '160' | 'custom';
 
-export type PackingMode = 'rect' | 'shape';
+export type PackingMode = 'rect' | 'shape' | 'ultra';
 
 export type RotationDeg = 0 | 90 | 180 | 270;
 

@@ -50,7 +50,8 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   try {
     if (msg.type === 'PACK') {
       const result =
-        msg.config.packingMode === 'shape'
+        msg.config.packingMode === 'shape' ||
+        msg.config.packingMode === 'ultra'
           ? packGangSheetTrueShape(msg.items, msg.config)
           : packGangSheet(msg.items, msg.config);
       const response: WorkerResponse = {

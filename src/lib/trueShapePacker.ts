@@ -399,7 +399,7 @@ export function packGangSheetTrueShape(
   }
 
   // Target 1 mm precision (10 cells/cm), capping gridW <= 640 for speed on very wide rolls
-  let cellsPerCm = Math.min(10, Math.max(4, Math.floor(640 / printableW)));
+  const cellsPerCm = Math.min(10, Math.max(4, Math.floor(640 / printableW)));
   const gridW = Math.max(1, Math.floor(printableW * cellsPerCm + 1e-6));
   const padCells =
     gapCm > 0 ? Math.max(1, Math.ceil(gapCm * cellsPerCm - 1e-6)) : 0;
@@ -422,7 +422,9 @@ export function packGangSheetTrueShape(
 
     const manualRot: RotationDeg = item.manualRotationDeg ?? 0;
     const canRotate =
-      manualRot === 0 && config.allowRotation && !item.lockOrientation;
+      manualRot === 0 &&
+      (config.packingMode === 'ultra' || config.allowRotation) &&
+      !item.lockOrientation;
     const allowedRots: RotationDeg[] =
       manualRot !== 0 ? [manualRot] : canRotate ? [0, 180, 90, 270] : [0];
 
@@ -475,7 +477,29 @@ export function packGangSheetTrueShape(
     }
   }
 
-  const runStrategy = (orderedJobs: Job[]) => {
+  type AngleFilter = 'all' | 'upright' | 'upright-180' | 'sideways';
+
+  const filterVariants = (
+    variants: VariantMask[],
+    filter: AngleFilter
+  ): VariantMask[] => {
+    if (filter === 'all') return variants;
+    let filtered: VariantMask[];
+    if (filter === 'upright') {
+      filtered = variants.filter((v) => v.rotationDeg === 0);
+    } else if (filter === 'upright-180') {
+      filtered = variants.filter(
+        (v) => v.rotationDeg === 0 || v.rotationDeg === 180
+      );
+    } else {
+      filtered = variants.filter(
+        (v) => v.rotationDeg === 90 || v.rotationDeg === 270
+      );
+    }
+    return filtered.length > 0 ? filtered : variants;
+  };
+
+  const runStrategy = (orderedJobs: Job[], angleFilter: AngleFilter = 'all') => {
     const board = new BitsetBoard(gridW, 256);
     const cursors = new Map<string, { x: number; y: number }>();
 
@@ -487,6 +511,7 @@ export function packGangSheetTrueShape(
     let totalArtworkArea = 0;
 
     for (const job of orderedJobs) {
+      const activeVariants = filterVariants(job.variants, angleFilter);
     let bestVariant: VariantMask | null = null;
     let bestGx = 0;
     let bestGy = 0;
@@ -499,8 +524,8 @@ export function packGangSheetTrueShape(
     // so smaller designs automatically nest into transparent pockets of larger designs
     // before spilling out to the right.
     if (maxContentCellsX > 0 && maxContentCellsX < gridW && maxContentCellsY > 0) {
-      for (let vIdx = 0; vIdx < job.variants.length; vIdx++) {
-        const variant = job.variants[vIdx];
+      for (let vIdx = 0; vIdx < activeVariants.length; vIdx++) {
+        const variant = activeVariants[vIdx];
         if (variant.w > maxContentCellsX || variant.h > maxContentCellsY) {
           continue;
         }
@@ -544,8 +569,8 @@ export function packGangSheetTrueShape(
 
     // Pass 2 (Full-width monotonic cursor scan): Only needed if Pass 1 didn't tuck it inside
     if (bestVariant === null) {
-      for (let vIdx = 0; vIdx < job.variants.length; vIdx++) {
-        const variant = job.variants[vIdx];
+      for (let vIdx = 0; vIdx < activeVariants.length; vIdx++) {
+        const variant = activeVariants[vIdx];
         const maxX = gridW - variant.w;
         if (maxX < 0) continue;
 
@@ -674,7 +699,9 @@ export function packGangSheetTrueShape(
   });
 
   let best = runStrategy(jobsByArea);
-  if (jobs.length > 1 && jobs.length <= 250) {
+  const isUltra = config.packingMode === 'ultra';
+
+  if (jobs.length > 1 && (isUltra || jobs.length <= 250)) {
     // Only run Strategy 2 if the two orderings actually differ
     let orderDiffers = false;
     for (let i = 0; i < jobs.length; i++) {
@@ -691,6 +718,99 @@ export function packGangSheetTrueShape(
           alt.maxContentCmY < best.maxContentCmY - 0.05)
       ) {
         best = alt;
+      }
+    }
+  }
+
+  // Ultra mode: ALWAYS compare upright (0°), upright+180°, sideways (90°/270°), and mixed all-rotations
+  // on jobsByArea first (never skipped by timeout), then run extra orderings & shuffles within budget.
+  if (isUltra && jobs.length > 0) {
+    const ultraDeadline = performance.now() + 2500;
+    let bestFilter: AngleFilter = 'all';
+
+    const updateBest = (
+      alt: ReturnType<typeof runStrategy>,
+      filterUsed: AngleFilter
+    ) => {
+      if (
+        alt.placedItems.length > best.placedItems.length ||
+        (alt.placedItems.length === best.placedItems.length &&
+          alt.maxContentCmY < best.maxContentCmY - 0.001)
+      ) {
+        best = alt;
+        bestFilter = filterUsed;
+      }
+    };
+
+    const orientationModes: AngleFilter[] = [
+      'upright',
+      'upright-180',
+      'sideways',
+    ];
+
+    // Always evaluate all core orientation modes on jobsByArea so horizontal vs vertical is never skipped
+    for (const mode of orientationModes) {
+      updateBest(runStrategy(jobsByArea, mode), mode);
+    }
+
+    for (const mode of orientationModes) {
+      if (jobs.length <= 1 || performance.now() > ultraDeadline) break;
+      updateBest(runStrategy(jobsByLongest, mode), mode);
+    }
+
+    if (jobs.length > 1 && performance.now() <= ultraDeadline) {
+      // Strategy 3: Shortest-side ascending
+      const jobsByShortest = [...jobs].sort((a, b) => {
+        const minA = Math.min(a.wCm, a.hCm);
+        const minB = Math.min(b.wCm, b.hCm);
+        if (Math.abs(minA - minB) > EPS) return minA - minB;
+        return b.wCm * b.hCm - a.wCm * a.hCm;
+      });
+
+      // Strategy 4: Big + small interleaved
+      const jobsInterleaved: typeof jobs = [];
+      let left = 0;
+      let right = jobsByArea.length - 1;
+      while (left <= right) {
+        jobsInterleaved.push(jobsByArea[left++]);
+        if (left <= right) jobsInterleaved.push(jobsByArea[right--]);
+      }
+
+      const extraCandidates: Array<typeof jobs> = [
+        jobsByShortest,
+        jobsInterleaved,
+      ];
+
+      // Seeded deterministic PRNG (mulberry32) for reproducible random shuffles
+      let seed = 0x9e3779b9;
+      const nextRand = () => {
+        seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+
+      const maxShuffles = jobs.length <= 80 ? 14 : 6;
+      for (let s = 0; s < maxShuffles; s++) {
+        const shuffled = [...jobsByArea];
+        for (let i = shuffled.length - 1; i > 0; i--) {
+          const j = Math.floor(nextRand() * (i + 1));
+          const tmp = shuffled[i];
+          shuffled[i] = shuffled[j];
+          shuffled[j] = tmp;
+        }
+        extraCandidates.push(shuffled);
+      }
+
+      const filtersToTry: AngleFilter[] =
+        bestFilter !== 'all' ? [bestFilter, 'all'] : ['all'];
+
+      for (const candidate of extraCandidates) {
+        for (const f of filtersToTry) {
+          if (performance.now() > ultraDeadline) break;
+          updateBest(runStrategy(candidate, f), f);
+        }
+        if (performance.now() > ultraDeadline) break;
       }
     }
   }

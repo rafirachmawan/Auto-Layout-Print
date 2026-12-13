@@ -50,7 +50,7 @@ const INITIAL_CONFIG: GangSheetConfig = {
   sideMarginCm: 1,
   topBottomMarginCm: 1,
   gapCm: 0.5,
-  packingMode: 'shape',
+  packingMode: 'ultra',
   allowRotation: true,
   showCutMarks: false,
   mirrorExport: false,
@@ -79,6 +79,7 @@ export default function HomePage() {
 
   const [isProcessingFiles, setIsProcessingFiles] = useState(false);
   const [processingMessage, setProcessingMessage] = useState<string | null>(null);
+  const [settledPackKey, setSettledPackKey] = useState<string>('');
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isExportingCdr, setIsExportingCdr] = useState(false);
@@ -136,6 +137,31 @@ export default function HomePage() {
   }, [items, config.rollWidthCm, config.sideMarginCm, config.allowRotation]);
 
   // Run MaxRects packing in Web Worker whenever items or config changes
+  const packKey = useMemo(
+    () =>
+      JSON.stringify({
+        items: items.map((i) => [
+          i.id,
+          i.targetCm.w,
+          i.targetCm.h,
+          i.qty,
+          i.lockOrientation,
+          i.manualRotationDeg,
+        ]),
+        rollWidthCm: config.rollWidthCm,
+        sideMarginCm: config.sideMarginCm,
+        topBottomMarginCm: config.topBottomMarginCm,
+        gapCm: config.gapCm,
+        packingMode: config.packingMode,
+        allowRotation: config.allowRotation,
+        pricePerMeter: config.pricePerMeter,
+      }),
+    [items, config]
+  );
+
+  const isPacking = items.length > 0 && settledPackKey !== packKey;
+
+  // Run MaxRects packing in Web Worker whenever items or config changes
   useEffect(() => {
     let cancelled = false;
 
@@ -159,16 +185,20 @@ export default function HomePage() {
       .then((res) => {
         if (!cancelled) {
           setResult(res);
+          setSettledPackKey(packKey);
         }
       })
       .catch((err) => {
         console.error('Packing error:', err);
+        if (!cancelled) {
+          setSettledPackKey(packKey);
+        }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [items, config, packItems]);
+  }, [items, config, packItems, packKey]);
 
   const handleFilesSelected = useCallback(
     async (fileList: FileList | File[]) => {
@@ -1075,6 +1105,14 @@ export default function HomePage() {
             items={itemsWithValidation}
             config={config}
             result={result}
+            isLoading={isProcessingFiles || isPacking}
+            loadingText={
+              isProcessingFiles
+                ? processingMessage || 'Memproses & memotong file desain...'
+                : config.packingMode === 'ultra'
+                  ? 'Mode Super Hemat: mencari panjang roll terpendek...'
+                  : 'Menyusun desain ke kanvas...'
+            }
             isExportingPdf={isExportingPdf}
             isExportingCdr={isExportingCdr}
             exportError={exportError}

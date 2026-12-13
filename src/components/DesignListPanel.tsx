@@ -3,12 +3,13 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   Info,
   Lock,
   LockOpen,
-  MousePointerClick,
   RotateCcw,
   RotateCw,
+  Ruler,
   Scissors,
   Upload,
   X,
@@ -17,7 +18,6 @@ import {
 import {
   DesignItem,
   GangSheetConfig,
-  PackingMode,
   RollPreset,
 } from '@/types/gangsheet';
 import { DEFAULT_DPI, pxToCmAtDpi } from '@/lib/units';
@@ -29,7 +29,7 @@ interface DesignListPanelProps {
   processingMessage?: string | null;
   uploadError: string | null;
   onFilesSelected: (files: FileList | File[]) => void;
-  onImportCorelSelection: (mode: 'merged' | 'separate') => void;
+  onImportCorelSelection?: (mode: 'merged' | 'separate') => void;
   onUpdateItemWidth: (id: string, widthCm: number) => void;
   onResetItemWidthTo300Dpi: (id: string) => void;
   onUpdateItemQty: (id: string, qty: number) => void;
@@ -48,7 +48,6 @@ export function DesignListPanel({
   processingMessage,
   uploadError,
   onFilesSelected,
-  onImportCorelSelection,
   onUpdateItemWidth,
   onResetItemWidthTo300Dpi,
   onUpdateItemQty,
@@ -63,8 +62,10 @@ export function DesignListPanel({
   const [isDragging, setIsDragging] = useState(false);
   const [widthDrafts, setWidthDrafts] = useState<Record<string, string>>({});
   const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
-  const [splitCorelSelection, setSplitCorelSelection] = useState(false);
+  const [rollConfirmed, setRollConfirmed] = useState(false);
   const [openRotateItemId, setOpenRotateItemId] = useState<string | null>(null);
+
+  const isRollReady = rollConfirmed || items.length > 0;
 
   const printableWidthCm = Math.max(
     0,
@@ -117,6 +118,7 @@ export function DesignListPanel({
               onClick={() => {
                 setWidthDrafts({});
                 setQtyDrafts({});
+                setRollConfirmed(false);
                 onResetAll();
               }}
               className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
@@ -127,76 +129,136 @@ export function DesignListPanel({
           )}
         </div>
 
-        <label
-          htmlFor={inputId}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={handleDrop}
-          className={`flex cursor-pointer items-center gap-3 rounded-lg border-2 border-dashed px-3 py-2.5 transition ${
-            isDragging
-              ? 'border-blue-500 bg-blue-50'
-              : 'border-slate-300 bg-slate-50/70 hover:border-blue-400 hover:bg-blue-50/30'
-          }`}
-        >
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs">
-            <Upload className="h-3.5 w-3.5 text-blue-600" />
-            Choose files
-          </span>
-          <span className="truncate text-xs text-slate-500">
-            {isProcessingFiles
-              ? processingMessage || 'Memproses & auto-trim gambar...'
-              : items.length > 0
-                ? 'Klik atau drag & drop PDF (CMYK) / PNG / SVG / CDR'
-                : 'Drag & drop PDF (CMYK), PNG, SVG, atau CDR di sini'}
-          </span>
-          <input
-            id={inputId}
-            type="file"
-            accept=".pdf,.png,.svg,.cdr,application/pdf,image/png,image/svg+xml"
-            multiple
-            className="sr-only"
-            onChange={(e) => {
-              if (e.target.files && e.target.files.length > 0) {
-                onFilesSelected(e.target.files);
-                e.target.value = '';
-              }
-            }}
-          />
-        </label>
+        {!isRollReady ? (
+          <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-900">
+              <Ruler className="h-4 w-4 text-blue-600" />
+              <span>Pilih Ukuran Roll Kanvas Dulu</span>
+            </div>
+            <p className="mt-0.5 text-[11px] text-blue-700/80">
+              Pastikan lebar bahan/roll sudah sesuai sebelum mengunggah desain.
+            </p>
 
-        {/* Ambil langsung dari seleksi aktif di CorelDRAW (aktif jika NEXT_PUBLIC_ENABLE_COREL_SELECTION=true) */}
-        {process.env.NEXT_PUBLIC_ENABLE_COREL_SELECTION !== 'false' && (
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-2">
-            <button
-              type="button"
-              disabled={isProcessingFiles}
-              onClick={() =>
-                onImportCorelSelection(
-                  splitCorelSelection ? 'separate' : 'merged'
-                )
-              }
-              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-            >
-              <MousePointerClick className="h-3.5 w-3.5" />
-              Ambil Seleksi CorelDRAW
-            </button>
+            <div className="mt-2.5 grid grid-cols-3 gap-1.5 sm:grid-cols-5">
+              {(
+                [
+                  { preset: '30' as RollPreset, label: '30 cm' },
+                  { preset: '60' as RollPreset, label: '60 cm' },
+                  { preset: '110' as RollPreset, label: '110 cm' },
+                  { preset: '160' as RollPreset, label: '160 cm' },
+                  { preset: 'custom' as RollPreset, label: 'Custom' },
+                ] as const
+              ).map((opt) => {
+                const selected = config.rollPreset === opt.preset;
+                return (
+                  <button
+                    key={opt.preset}
+                    type="button"
+                    onClick={() => {
+                      handleRollPresetChange(opt.preset);
+                      if (opt.preset !== 'custom') {
+                        setRollConfirmed(true);
+                      }
+                    }}
+                    className={`rounded-md border px-2.5 py-2 text-center text-xs font-semibold transition ${
+                      selected
+                        ? 'border-blue-500 bg-white text-blue-800 shadow-2xs ring-1 ring-blue-300'
+                        : 'border-blue-200/80 bg-white/80 text-slate-700 hover:border-blue-400 hover:bg-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
 
-            <label
-              className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-emerald-900 select-none"
-              title="Jika memilih beberapa objek/grup sekaligus di CorelDRAW, pisahkan masing-masing jadi item desain sendiri"
-            >
-              <input
-                type="checkbox"
-                checked={splitCorelSelection}
-                onChange={(e) => setSplitCorelSelection(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500"
-              />
-              <span>Pisah per objek/grup</span>
-            </label>
+            {config.rollPreset === 'custom' && (
+              <div className="mt-2.5 flex items-center gap-2">
+                <div className="relative flex-1">
+                  <input
+                    type="number"
+                    min={10}
+                    max={300}
+                    step={1}
+                    value={config.rollWidthCm}
+                    onChange={(e) =>
+                      onUpdateConfig({
+                        rollWidthCm: Math.max(
+                          10,
+                          parseFloat(e.target.value) || 60
+                        ),
+                      })
+                    }
+                    className="h-8 w-full rounded-md border border-blue-300 bg-white pl-2.5 pr-7 text-xs font-medium tabular-nums text-slate-800 focus:border-blue-500 focus:outline-none"
+                    placeholder="Lebar roll (cm)"
+                  />
+                  <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
+                    cm
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRollConfirmed(true)}
+                  className="inline-flex h-8 items-center gap-1 rounded-md bg-blue-600 px-3 text-xs font-semibold text-white transition hover:bg-blue-700"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  Pakai Ukuran Ini
+                </button>
+              </div>
+            )}
+
+            {config.rollPreset !== 'custom' && (
+              <button
+                type="button"
+                onClick={() => setRollConfirmed(true)}
+                className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Lanjut Upload ({config.rollWidthCm} cm • area cetak{' '}
+                {printableWidthCm} cm)
+              </button>
+            )}
           </div>
+        ) : (
+          <label
+            htmlFor={inputId}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={handleDrop}
+            className={`flex cursor-pointer items-center gap-3 rounded-lg border-2 border-dashed px-3 py-2.5 transition ${
+              isDragging
+                ? 'border-blue-500 bg-blue-50'
+                : 'border-slate-300 bg-slate-50/70 hover:border-blue-400 hover:bg-blue-50/30'
+            }`}
+          >
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs">
+              <Upload className="h-3.5 w-3.5 text-blue-600" />
+              Choose files
+            </span>
+            <span className="truncate text-xs text-slate-500">
+              {isProcessingFiles
+                ? processingMessage || 'Memproses & auto-trim gambar...'
+                : items.length > 0
+                  ? 'Klik atau drag & drop PDF (CMYK) / PNG / SVG / CDR'
+                  : `Roll ${config.rollWidthCm} cm siap • Drag & drop PDF / PNG / SVG / CDR`}
+            </span>
+            <input
+              id={inputId}
+              type="file"
+              accept=".pdf,.png,.svg,.cdr,application/pdf,image/png,image/svg+xml"
+              multiple
+              className="sr-only"
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                  onFilesSelected(e.target.files);
+                  e.target.value = '';
+                }
+              }}
+            />
+          </label>
         )}
 
         <div className="mt-2 flex items-start gap-2 rounded-lg bg-slate-50 px-2.5 py-2 text-[11px] leading-snug text-slate-500">
@@ -568,10 +630,10 @@ export function DesignListPanel({
                 }
                 className="h-8 flex-1 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
               >
-                <option value="60">60 cm — DTF (area cetak 58 cm)</option>
-                <option value="30">30 cm — DTF Mini (area cetak 28 cm)</option>
-                <option value="110">110 cm — Sublim (area cetak 108 cm)</option>
-                <option value="160">160 cm — Sublim Lebar (area cetak 158 cm)</option>
+                <option value="60">60 cm (area cetak 58 cm)</option>
+                <option value="30">30 cm (area cetak 28 cm)</option>
+                <option value="110">110 cm (area cetak 108 cm)</option>
+                <option value="160">160 cm (area cetak 158 cm)</option>
                 <option value="custom">Custom (cm)</option>
               </select>
               {config.rollPreset === 'custom' && (
@@ -678,66 +740,7 @@ export function DesignListPanel({
             </div>
           </div>
 
-          <div>
-            <label className="block text-[11px] font-medium text-slate-600">
-              Mode Susun Desain
-            </label>
-            <div className="mt-1 grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1">
-              {(
-                [
-                  {
-                    value: 'rect' as PackingMode,
-                    title: 'Kotak (Rapi)',
-                    desc: 'Mudah potong lurus',
-                  },
-                  {
-                    value: 'shape' as PackingMode,
-                    title: 'Bentuk PNG (Hemat)',
-                    desc: 'Ikut area transparan',
-                  },
-                ] as const
-              ).map((opt) => {
-                const active = config.packingMode === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => onUpdateConfig({ packingMode: opt.value })}
-                    className={`rounded-md px-2.5 py-1.5 text-left transition ${
-                      active
-                        ? 'bg-white text-blue-700 shadow-2xs ring-1 ring-blue-200'
-                        : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold leading-tight">
-                      {opt.title}
-                    </div>
-                    <div className="mt-0.5 text-[10px] leading-tight text-slate-500">
-                      {opt.desc}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           <div className="grid grid-cols-1 gap-1.5 pt-0.5 sm:grid-cols-2">
-            <label className="flex cursor-pointer items-center gap-2 rounded-md border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs text-slate-700 transition hover:bg-slate-100/70">
-              <input
-                type="checkbox"
-                checked={config.allowRotation}
-                onChange={(e) =>
-                  onUpdateConfig({ allowRotation: e.target.checked })
-                }
-                className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-              />
-              <span>
-                {config.packingMode === 'shape'
-                  ? 'Putar otomatis (90°/180°)'
-                  : 'Putar 90° otomatis'}
-              </span>
-            </label>
-
             <label className="flex cursor-pointer items-center gap-2 rounded-md border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs text-slate-700 transition hover:bg-slate-100/70">
               <input
                 type="checkbox"
@@ -750,7 +753,7 @@ export function DesignListPanel({
               <span>Garis potong (cut marks)</span>
             </label>
 
-            <label className="flex cursor-pointer items-center gap-2 rounded-md border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs text-slate-700 transition hover:bg-slate-100/70 sm:col-span-2">
+            <label className="flex cursor-pointer items-center gap-2 rounded-md border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs text-slate-700 transition hover:bg-slate-100/70">
               <input
                 type="checkbox"
                 checked={config.mirrorExport}
@@ -759,7 +762,7 @@ export function DesignListPanel({
                 }
                 className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
               />
-              <span>Mirror horizontal (khusus cutting Polyflex / Reflektif)</span>
+              <span>Mirror horizontal (Polyflex)</span>
             </label>
           </div>
         </div>

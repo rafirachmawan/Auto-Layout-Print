@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Download,
   Layers,
+  Loader2,
   Maximize2,
   Moon,
   Sun,
@@ -16,6 +17,8 @@ interface PreviewCanvasPanelProps {
   items: DesignItem[];
   config: GangSheetConfig;
   result: PackingResult;
+  isLoading?: boolean;
+  loadingText?: string | null;
   isExportingPdf: boolean;
   isExportingCdr: boolean;
   exportError: string | null;
@@ -29,6 +32,8 @@ export function PreviewCanvasPanel({
   items,
   config,
   result,
+  isLoading = false,
+  loadingText = null,
   isExportingPdf,
   isExportingCdr,
   exportError,
@@ -228,8 +233,8 @@ export function PreviewCanvasPanel({
         ctx.fillRect(x, y, w, h);
       }
 
-      // Bounding box / Cut marks (hide noisy overlapping boxes in shape mode unless cut marks enabled)
-      if (config.showCutMarks || config.packingMode !== 'shape') {
+      // Bounding box / Cut marks (hide noisy overlapping boxes in shape/ultra mode unless cut marks enabled)
+      if (config.showCutMarks || config.packingMode === 'rect') {
         ctx.save();
         if (config.showCutMarks) {
           ctx.strokeStyle = 'rgba(30, 41, 59, 0.75)';
@@ -475,8 +480,15 @@ export function PreviewCanvasPanel({
               </>
             )}
           </button>
-          <span className="hidden rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium tabular-nums text-slate-500 sm:inline-block">
-            {result.computeTimeMs} ms
+          <span className="hidden items-center gap-1.5 rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium tabular-nums text-slate-500 sm:inline-flex">
+            {isLoading ? (
+              <>
+                <Loader2 className="h-3 w-3 animate-spin text-blue-600" />
+                Memproses...
+              </>
+            ) : (
+              `${result.computeTimeMs} ms`
+            )}
           </span>
           <div className="inline-flex items-center overflow-hidden rounded-lg border border-slate-200 bg-white shadow-2xs">
             <button
@@ -526,7 +538,7 @@ export function PreviewCanvasPanel({
       >
         <canvas ref={canvasRef} className="block h-full w-full" />
 
-        {items.length === 0 && (
+        {items.length === 0 && !isLoading && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <div className="rounded-lg border border-slate-200 bg-white/90 px-5 py-4 text-center shadow-sm backdrop-blur">
               <p className="text-sm font-medium text-slate-700">
@@ -535,6 +547,23 @@ export function PreviewCanvasPanel({
               <p className="mt-1 text-xs text-slate-500">
                 Unggah file PNG di panel kiri untuk menyusun gang sheet otomatis.
               </p>
+            </div>
+          </div>
+        )}
+
+        {isLoading && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-900/10 backdrop-blur-[1px]">
+            <div className="flex items-center gap-2.5 rounded-xl border border-blue-200 bg-white/95 px-4 py-3 shadow-lg">
+              <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+              <div className="text-left">
+                <p className="text-xs font-semibold text-slate-800">
+                  Sedang Memproses Layout...
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {loadingText ||
+                    'Menghitung posisi desain paling optimal di canvas'}
+                </p>
+              </div>
             </div>
           </div>
         )}
