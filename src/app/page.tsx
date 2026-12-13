@@ -50,7 +50,7 @@ const INITIAL_CONFIG: GangSheetConfig = {
   sideMarginCm: 1,
   topBottomMarginCm: 1,
   gapCm: 0.5,
-  packingMode: 'rect',
+  packingMode: 'shape',
   allowRotation: true,
   showCutMarks: false,
   mirrorExport: false,
@@ -210,6 +210,7 @@ export default function HomePage() {
           file: File;
           sourceDpi?: number;
           preferredWidthCm?: number;
+          preferredHeightCm?: number;
           vectorSvg?: string;
           vectorBaseViewBox?: { x: number; y: number; w: number; h: number };
           rawGroups?: NormalizedGroupRegion[];
@@ -241,6 +242,7 @@ export default function HomePage() {
                 base64?: string;
                 svgText?: string;
                 widthCm?: number;
+                heightCm?: number;
                 exportDpi?: number;
                 cdrSource?: CdrSourceRef;
                 groups?: NormalizedGroupRegion[];
@@ -291,6 +293,10 @@ export default function HomePage() {
                 preferredWidthCm:
                   converted.widthCm && converted.widthCm > 0
                     ? converted.widthCm
+                    : undefined,
+                preferredHeightCm:
+                  converted.heightCm && converted.heightCm > 0
+                    ? converted.heightCm
                     : undefined,
                 vectorSvg: converted.svgText,
                 rawGroups: converted.groups,
@@ -355,6 +361,7 @@ export default function HomePage() {
             file,
             sourceDpi,
             preferredWidthCm,
+            preferredHeightCm,
             vectorSvg,
             vectorBaseViewBox,
             rawGroups,
@@ -376,22 +383,36 @@ export default function HomePage() {
               trimmed.originalPx.w > 0
                 ? trimmed.trimmedPx.w / trimmed.originalPx.w
                 : 1;
+            const trimRatioH =
+              trimmed.originalPx.h > 0
+                ? trimmed.trimmedPx.h / trimmed.originalPx.h
+                : 1;
+            // When importing directly from CorelDRAW (.cdr), preserve exact 2-decimal cm dimensions!
+            const useExactCdrSize = Boolean(
+              cdrSource && preferredWidthCm && preferredHeightCm
+            );
             const defaultW = Math.max(
               0.5,
-              preferredWidthCm
-                ? Number(
-                    (
-                      preferredWidthCm *
-                      (trimRatioW < 0.96 ? trimRatioW : 1)
-                    ).toFixed(1)
-                  )
-                : pxToCmAtDpi(trimmed.trimmedPx.w, effectiveDpi)
+              useExactCdrSize
+                ? Number(preferredWidthCm!.toFixed(2))
+                : preferredWidthCm
+                  ? Number(
+                      (
+                        preferredWidthCm *
+                        (trimRatioW < 0.96 ? trimRatioW : 1)
+                      ).toFixed(2)
+                    )
+                  : pxToCmAtDpi(trimmed.trimmedPx.w, effectiveDpi)
             );
-            const defaultH = calculateHeightFromWidth(
-              defaultW,
-              trimmed.trimmedPx.w,
-              trimmed.trimmedPx.h
-            );
+            const defaultH = useExactCdrSize
+              ? Number(preferredHeightCm!.toFixed(2))
+              : preferredHeightCm && trimRatioH >= 0.96
+                ? Number(preferredHeightCm.toFixed(2))
+                : calculateHeightFromWidth(
+                    defaultW,
+                    trimmed.trimmedPx.w,
+                    trimmed.trimmedPx.h
+                  );
             const dpi = calculateDpi(trimmed.trimmedPx.w, defaultW);
 
             let vectorViewBox;

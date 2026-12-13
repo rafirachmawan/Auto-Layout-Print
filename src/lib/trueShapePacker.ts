@@ -475,30 +475,18 @@ export function packGangSheetTrueShape(
     }
   }
 
-  // Sort Longest Side First, then area descending, then itemId for determinism
-  jobs.sort((a, b) => {
-    const maxA = Math.max(a.wCm, a.hCm);
-    const maxB = Math.max(b.wCm, b.hCm);
-    if (Math.abs(maxB - maxA) > EPS) return maxB - maxA;
+  const runStrategy = (orderedJobs: Job[]) => {
+    const board = new BitsetBoard(gridW, 256);
+    const cursors = new Map<string, { x: number; y: number }>();
 
-    const areaA = a.wCm * a.hCm;
-    const areaB = b.wCm * b.hCm;
-    if (Math.abs(areaB - areaA) > EPS) return areaB - areaA;
+    const placedItems: PlacedItem[] = [];
+    const localUnplaced = new Set<string>(unplacedSet);
+    let maxContentCellsX = 0;
+    let maxContentCellsY = 0;
+    let maxContentCmY = 0;
+    let totalArtworkArea = 0;
 
-    return a.itemId.localeCompare(b.itemId);
-  });
-
-  const board = new BitsetBoard(gridW, 256);
-  // Monotonic (y, x) search cursors per variant key
-  const cursors = new Map<string, { x: number; y: number }>();
-
-  const placedItems: PlacedItem[] = [];
-  let maxContentCellsX = 0;
-  let maxContentCellsY = 0;
-  let maxContentCmY = 0;
-  let totalArtworkArea = 0;
-
-  for (const job of jobs) {
+    for (const job of orderedJobs) {
     let bestVariant: VariantMask | null = null;
     let bestGx = 0;
     let bestGy = 0;
@@ -627,7 +615,7 @@ export function packGangSheetTrueShape(
     }
 
     if (!bestVariant) {
-      unplacedSet.add(job.itemId);
+      localUnplaced.add(job.itemId);
       continue;
     }
 
@@ -655,6 +643,60 @@ export function packGangSheetTrueShape(
     totalArtworkArea += bestVariant.wCm * bestVariant.hCm;
   }
 
+    return {
+      placedItems,
+      unplacedSet: localUnplaced,
+      maxContentCmY,
+      totalArtworkArea,
+    };
+  };
+
+  // Strategy 1: Area Descending (places big jerseys first, then presses sleeves/collars into every gap)
+  const jobsByArea = [...jobs].sort((a, b) => {
+    const areaA = a.wCm * a.hCm;
+    const areaB = b.wCm * b.hCm;
+    if (Math.abs(areaB - areaA) > EPS) return areaB - areaA;
+    const maxA = Math.max(a.wCm, a.hCm);
+    const maxB = Math.max(b.wCm, b.hCm);
+    if (Math.abs(maxB - maxA) > EPS) return maxB - maxA;
+    return a.itemId.localeCompare(b.itemId);
+  });
+
+  // Strategy 2: Longest Side First (excels for long narrow strips / mixed orientations)
+  const jobsByLongest = [...jobs].sort((a, b) => {
+    const maxA = Math.max(a.wCm, a.hCm);
+    const maxB = Math.max(b.wCm, b.hCm);
+    if (Math.abs(maxB - maxA) > EPS) return maxB - maxA;
+    const areaA = a.wCm * a.hCm;
+    const areaB = b.wCm * b.hCm;
+    if (Math.abs(areaB - areaA) > EPS) return areaB - areaA;
+    return a.itemId.localeCompare(b.itemId);
+  });
+
+  let best = runStrategy(jobsByArea);
+  if (jobs.length > 1 && jobs.length <= 250) {
+    // Only run Strategy 2 if the two orderings actually differ
+    let orderDiffers = false;
+    for (let i = 0; i < jobs.length; i++) {
+      if (jobsByArea[i].itemId !== jobsByLongest[i].itemId) {
+        orderDiffers = true;
+        break;
+      }
+    }
+    if (orderDiffers) {
+      const alt = runStrategy(jobsByLongest);
+      if (
+        alt.placedItems.length > best.placedItems.length ||
+        (alt.placedItems.length === best.placedItems.length &&
+          alt.maxContentCmY < best.maxContentCmY - 0.05)
+      ) {
+        best = alt;
+      }
+    }
+  }
+
+  const { placedItems, maxContentCmY, totalArtworkArea } = best;
+
   const totalLengthCm =
     placedItems.length > 0
       ? Number((config.topBottomMarginCm * 2 + maxContentCmY).toFixed(2))
@@ -673,7 +715,7 @@ export function packGangSheetTrueShape(
 
   return {
     placedItems,
-    unplacedItemIds: Array.from(unplacedSet),
+    unplacedItemIds: Array.from(best.unplacedSet),
     totalItemsPlaced: placedItems.length,
     totalLengthCm,
     totalLengthMeter,

@@ -321,6 +321,7 @@ export async function POST(request: NextRequest) {
           base64: pngBuf.toString("base64"),
           svgText,
           widthCm: f.widthCm,
+          heightCm: f.heightCm,
           exportDpi: f.exportDpi,
           cdrSource: {
             token: cdrToken,

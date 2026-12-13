@@ -330,9 +330,13 @@ public static class CorelNativeCdrExporter {
                     placedShape.Rotate(-item.RotationDeg);
                 }
 
-                // Apply exact 1:1 physical size
+                // Preserve 100% exact original CorelDRAW dimensions unless user explicitly resized the item (>0.15 cm diff)
                 if (item.WCm > 0.01 && item.HCm > 0.01) {
-                    placedShape.SetSize(item.WCm, item.HCm);
+                    double curW = placedShape.SizeWidth;
+                    double curH = placedShape.SizeHeight;
+                    if (Math.Abs(curW - item.WCm) > 0.15 || Math.Abs(curH - item.HCm) > 0.15) {
+                        placedShape.SetSize(item.WCm, item.HCm);
+                    }
                 }
 
                 double leftCm = pageLeft + (mirrorExport ? (rollWidthCm - (item.XCm + item.WCm)) : item.XCm);
