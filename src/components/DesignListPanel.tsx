@@ -6,24 +6,36 @@ import {
   Info,
   Lock,
   LockOpen,
+  MousePointerClick,
   RotateCcw,
+  RotateCw,
+  Scissors,
   Upload,
   X,
   XCircle,
 } from 'lucide-react';
-import { DesignItem, GangSheetConfig, RollPreset } from '@/types/gangsheet';
+import {
+  DesignItem,
+  GangSheetConfig,
+  PackingMode,
+  RollPreset,
+} from '@/types/gangsheet';
 import { DEFAULT_DPI, pxToCmAtDpi } from '@/lib/units';
 
 interface DesignListPanelProps {
   items: DesignItem[];
   config: GangSheetConfig;
   isProcessingFiles: boolean;
+  processingMessage?: string | null;
   uploadError: string | null;
   onFilesSelected: (files: FileList | File[]) => void;
+  onImportCorelSelection: (mode: 'merged' | 'separate') => void;
   onUpdateItemWidth: (id: string, widthCm: number) => void;
   onResetItemWidthTo300Dpi: (id: string) => void;
   onUpdateItemQty: (id: string, qty: number) => void;
   onToggleItemLock: (id: string) => void;
+  onSetItemRotation: (id: string, angleDeg: number) => void;
+  onOpenRegionPicker: (item: DesignItem) => void;
   onRemoveItem: (id: string) => void;
   onResetAll: () => void;
   onUpdateConfig: (patch: Partial<GangSheetConfig>) => void;
@@ -33,12 +45,16 @@ export function DesignListPanel({
   items,
   config,
   isProcessingFiles,
+  processingMessage,
   uploadError,
   onFilesSelected,
+  onImportCorelSelection,
   onUpdateItemWidth,
   onResetItemWidthTo300Dpi,
   onUpdateItemQty,
   onToggleItemLock,
+  onSetItemRotation,
+  onOpenRegionPicker,
   onRemoveItem,
   onResetAll,
   onUpdateConfig,
@@ -47,6 +63,8 @@ export function DesignListPanel({
   const [isDragging, setIsDragging] = useState(false);
   const [widthDrafts, setWidthDrafts] = useState<Record<string, string>>({});
   const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
+  const [splitCorelSelection, setSplitCorelSelection] = useState(false);
+  const [openRotateItemId, setOpenRotateItemId] = useState<string | null>(null);
 
   const printableWidthCm = Math.max(
     0,
@@ -66,6 +84,10 @@ export function DesignListPanel({
       onUpdateConfig({ rollPreset: '60', rollWidthCm: 60, sideMarginCm: 1 });
     } else if (preset === '30') {
       onUpdateConfig({ rollPreset: '30', rollWidthCm: 30, sideMarginCm: 1 });
+    } else if (preset === '110') {
+      onUpdateConfig({ rollPreset: '110', rollWidthCm: 110, sideMarginCm: 1 });
+    } else if (preset === '160') {
+      onUpdateConfig({ rollPreset: '160', rollWidthCm: 160, sideMarginCm: 1 });
     } else {
       onUpdateConfig({ rollPreset: 'custom' });
     }
@@ -125,15 +147,15 @@ export function DesignListPanel({
           </span>
           <span className="truncate text-xs text-slate-500">
             {isProcessingFiles
-              ? 'Memproses & auto-trim gambar...'
+              ? processingMessage || 'Memproses & auto-trim gambar...'
               : items.length > 0
-                ? 'Klik atau drag & drop PNG lagi untuk menambah'
-                : 'Drag & drop PNG di sini (maks 50 MB/file)'}
+                ? 'Klik atau drag & drop PNG / SVG / CDR lagi'
+                : 'Drag & drop PNG, SVG (Vektor), atau CDR di sini'}
           </span>
           <input
             id={inputId}
             type="file"
-            accept=".png,image/png"
+            accept=".png,.svg,.cdr,image/png,image/svg+xml"
             multiple
             className="sr-only"
             onChange={(e) => {
@@ -144,6 +166,36 @@ export function DesignListPanel({
             }}
           />
         </label>
+
+        {/* Ambil langsung dari seleksi aktif di CorelDRAW */}
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-2">
+          <button
+            type="button"
+            disabled={isProcessingFiles}
+            onClick={() =>
+              onImportCorelSelection(
+                splitCorelSelection ? 'separate' : 'merged'
+              )
+            }
+            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+          >
+            <MousePointerClick className="h-3.5 w-3.5" />
+            Ambil Seleksi CorelDRAW
+          </button>
+
+          <label
+            className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-emerald-900 select-none"
+            title="Jika memilih beberapa objek/grup sekaligus di CorelDRAW, pisahkan masing-masing jadi item desain sendiri"
+          >
+            <input
+              type="checkbox"
+              checked={splitCorelSelection}
+              onChange={(e) => setSplitCorelSelection(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500"
+            />
+            <span>Pisah per objek/grup</span>
+          </label>
+        </div>
 
         <div className="mt-2 flex items-start gap-2 rounded-lg bg-slate-50 px-2.5 py-2 text-[11px] leading-snug text-slate-500">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-500" />
@@ -171,7 +223,7 @@ export function DesignListPanel({
           ) : (
             <div className="overflow-hidden rounded-lg border border-slate-200">
               {/* Sticky Table Header */}
-              <div className="grid grid-cols-[minmax(0,1fr)_108px_68px_58px] items-center gap-2 border-b border-slate-200 bg-slate-50 px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+              <div className="grid grid-cols-[minmax(0,1fr)_88px_56px_114px] items-center gap-1.5 border-b border-slate-200 bg-slate-50 px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                 <div>Desain</div>
                 <div>Lebar Jadi</div>
                 <div>Jumlah</div>
@@ -201,7 +253,7 @@ export function DesignListPanel({
                         item.exceedsWidthError ? 'bg-red-50/40' : ''
                       }`}
                     >
-                      <div className="grid grid-cols-[minmax(0,1fr)_108px_68px_58px] items-center gap-2">
+                      <div className="grid grid-cols-[minmax(0,1fr)_88px_56px_114px] items-center gap-1.5">
                         {/* Col 1: Thumbnail + Name + Clean px + Auto Height */}
                         <div className="flex min-w-0 items-center gap-2">
                           <div
@@ -218,16 +270,31 @@ export function DesignListPanel({
                             <img
                               src={item.objectUrl}
                               alt={item.fileName}
-                              className="h-full w-full object-contain"
+                              style={
+                                item.manualRotationDeg &&
+                                item.manualRotationDeg % 90 === 0
+                                  ? {
+                                      transform: `rotate(${item.manualRotationDeg}deg)`,
+                                    }
+                                  : undefined
+                              }
+                              className="h-full w-full object-contain transition-transform"
                             />
                           </div>
                           <div className="min-w-0">
-                            <p
-                              className="truncate text-xs font-semibold text-slate-800"
-                              title={item.fileName}
-                            >
-                              {item.fileName}
-                            </p>
+                            <div className="flex items-center gap-1">
+                              <p
+                                className="truncate text-xs font-semibold text-slate-800"
+                                title={item.fileName}
+                              >
+                                {item.fileName}
+                              </p>
+                              {item.isVector && (
+                                <span className="shrink-0 rounded bg-emerald-100 px-1 py-0.5 text-[9px] font-bold uppercase text-emerald-700">
+                                  Vektor
+                                </span>
+                              )}
+                            </div>
                             <p className="truncate text-[10px] tabular-nums text-slate-500">
                               {item.trimmedPx.w}×{item.trimmedPx.h}px • T:{' '}
                               {item.targetCm.h.toFixed(1)}cm
@@ -309,8 +376,40 @@ export function DesignListPanel({
                           />
                         </div>
 
-                        {/* Col 4: Lock & Delete (X) */}
+                        {/* Col 4: Rotate, Crop/Pick Regions, Lock & Delete (X) */}
                         <div className="flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenRotateItemId((curr) =>
+                                curr === item.id ? null : item.id
+                              )
+                            }
+                            title={
+                              item.manualRotationDeg
+                                ? `Rotasi manual ${item.manualRotationDeg}° (klik untuk atur kelipatan 10° / 90°)`
+                                : 'Atur rotasi manual per 10° / 90°'
+                            }
+                            className={`flex h-7 items-center justify-center rounded-md transition ${
+                              item.manualRotationDeg || openRotateItemId === item.id
+                                ? 'bg-indigo-600 px-1.5 text-[10px] font-bold text-white hover:bg-indigo-700'
+                                : 'w-7 text-slate-500 hover:bg-indigo-50 hover:text-indigo-600'
+                            }`}
+                          >
+                            {item.manualRotationDeg ? (
+                              <span>{item.manualRotationDeg}°</span>
+                            ) : (
+                              <RotateCw className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenRegionPicker(item)}
+                            title="Pilih / potong sebagian pola dari gambar ini"
+                            className="flex h-7 w-7 items-center justify-center rounded-md bg-blue-50 text-blue-600 transition hover:bg-blue-600 hover:text-white"
+                          >
+                            <Scissors className="h-3.5 w-3.5" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => onToggleItemLock(item.id)}
@@ -353,6 +452,60 @@ export function DesignListPanel({
                           </button>
                         </div>
                       </div>
+
+                      {/* Inline Per-Item Rotation Controls (10° & 90° steps) */}
+                      {openRotateItemId === item.id && (
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2 py-1.5 text-[11px]">
+                          <div className="flex items-center gap-1">
+                            <span className="font-semibold text-indigo-900">
+                              Rotasi:
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSetItemRotation(
+                                  item.id,
+                                  (item.manualRotationDeg ?? 0) - 10
+                                )
+                              }
+                              className="rounded border border-indigo-200 bg-white px-1.5 py-0.5 font-semibold text-indigo-700 hover:bg-indigo-100"
+                            >
+                              -10°
+                            </button>
+                            <span className="min-w-[34px] text-center font-bold tabular-nums text-indigo-900">
+                              {item.manualRotationDeg ?? 0}°
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSetItemRotation(
+                                  item.id,
+                                  (item.manualRotationDeg ?? 0) + 10
+                                )
+                              }
+                              className="rounded border border-indigo-200 bg-white px-1.5 py-0.5 font-semibold text-indigo-700 hover:bg-indigo-100"
+                            >
+                              +10°
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {[90, 180, 270, 0].map((deg) => (
+                              <button
+                                key={deg}
+                                type="button"
+                                onClick={() => onSetItemRotation(item.id, deg)}
+                                className={`rounded px-1.5 py-0.5 font-semibold transition ${
+                                  (item.manualRotationDeg ?? 0) === deg
+                                    ? 'bg-indigo-600 text-white'
+                                    : 'border border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-100'
+                                }`}
+                              >
+                                {deg === 0 ? 'Reset 0°' : `${deg}°`}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       {/* Warnings & Errors */}
                       {(item.dpiWarning || item.exceedsWidthError) && (
@@ -409,8 +562,10 @@ export function DesignListPanel({
                 }
                 className="h-8 flex-1 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
               >
-                <option value="60">60 cm (area cetak 58 cm)</option>
-                <option value="30">30 cm (area cetak 28 cm)</option>
+                <option value="60">60 cm — DTF (area cetak 58 cm)</option>
+                <option value="30">30 cm — DTF Mini (area cetak 28 cm)</option>
+                <option value="110">110 cm — Sublim (area cetak 108 cm)</option>
+                <option value="160">160 cm — Sublim Lebar (area cetak 158 cm)</option>
                 <option value="custom">Custom (cm)</option>
               </select>
               {config.rollPreset === 'custom' && (
@@ -517,6 +672,49 @@ export function DesignListPanel({
             </div>
           </div>
 
+          <div>
+            <label className="block text-[11px] font-medium text-slate-600">
+              Mode Susun Desain
+            </label>
+            <div className="mt-1 grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1">
+              {(
+                [
+                  {
+                    value: 'rect' as PackingMode,
+                    title: 'Kotak (Rapi)',
+                    desc: 'Mudah potong lurus',
+                  },
+                  {
+                    value: 'shape' as PackingMode,
+                    title: 'Bentuk PNG (Hemat)',
+                    desc: 'Ikut area transparan',
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = config.packingMode === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => onUpdateConfig({ packingMode: opt.value })}
+                    className={`rounded-md px-2.5 py-1.5 text-left transition ${
+                      active
+                        ? 'bg-white text-blue-700 shadow-2xs ring-1 ring-blue-200'
+                        : 'text-slate-600 hover:bg-white/60 hover:text-slate-800'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold leading-tight">
+                      {opt.title}
+                    </div>
+                    <div className="mt-0.5 text-[10px] leading-tight text-slate-500">
+                      {opt.desc}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 gap-1.5 pt-0.5 sm:grid-cols-2">
             <label className="flex cursor-pointer items-center gap-2 rounded-md border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs text-slate-700 transition hover:bg-slate-100/70">
               <input
@@ -527,7 +725,11 @@ export function DesignListPanel({
                 }
                 className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
               />
-              <span>Putar 90° otomatis</span>
+              <span>
+                {config.packingMode === 'shape'
+                  ? 'Putar otomatis (90°/180°)'
+                  : 'Putar 90° otomatis'}
+              </span>
             </label>
 
             <label className="flex cursor-pointer items-center gap-2 rounded-md border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs text-slate-700 transition hover:bg-slate-100/70">
@@ -540,6 +742,18 @@ export function DesignListPanel({
                 className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
               />
               <span>Garis potong (cut marks)</span>
+            </label>
+
+            <label className="flex cursor-pointer items-center gap-2 rounded-md border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs text-slate-700 transition hover:bg-slate-100/70 sm:col-span-2">
+              <input
+                type="checkbox"
+                checked={config.mirrorExport}
+                onChange={(e) =>
+                  onUpdateConfig({ mirrorExport: e.target.checked })
+                }
+                className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span>Mirror horizontal (khusus cutting Polyflex / Reflektif)</span>
             </label>
           </div>
         </div>

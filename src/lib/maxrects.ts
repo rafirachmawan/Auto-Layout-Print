@@ -3,6 +3,7 @@ import {
   PackableItem,
   PackingResult,
   PlacedItem,
+  RotationDeg,
 } from '@/types/gangsheet';
 
 interface Rect {
@@ -57,6 +58,7 @@ export function packGangSheet(
     wCm: number;
     hCm: number;
     canRotate: boolean;
+    baseRotationDeg: RotationDeg;
   }
 
   const jobs: Job[] = [];
@@ -65,9 +67,16 @@ export function packGangSheet(
   for (const item of items) {
     if (item.wCm <= 0 || item.hCm <= 0 || item.qty <= 0) continue;
 
-    const canRotate = config.allowRotation && !item.lockOrientation;
-    const fitsNormal = item.wCm <= printableW + EPS;
-    const fitsRotated = canRotate && item.hCm <= printableW + EPS;
+    const manualRot: RotationDeg = item.manualRotationDeg ?? 0;
+    const manualSwaps = manualRot === 90 || manualRot === 270;
+    const effW = manualSwaps ? item.hCm : item.wCm;
+    const effH = manualSwaps ? item.wCm : item.hCm;
+
+    // If user explicitly set a manual rotation (90/180/270), honor it strictly
+    const canRotate =
+      manualRot === 0 && config.allowRotation && !item.lockOrientation;
+    const fitsNormal = effW <= printableW + EPS;
+    const fitsRotated = canRotate && effH <= printableW + EPS;
 
     if (!fitsNormal && !fitsRotated) {
       unplacedSet.add(item.id);
@@ -79,9 +88,10 @@ export function packGangSheet(
         instanceId: `${item.id}_${q + 1}`,
         itemId: item.id,
         fileName: item.fileName,
-        wCm: item.wCm,
-        hCm: item.hCm,
+        wCm: effW,
+        hCm: effH,
         canRotate,
+        baseRotationDeg: manualRot,
       });
     }
   }
@@ -181,6 +191,7 @@ export function packGangSheet(
       continue;
     }
 
+    const finalRot: RotationDeg = bestRotated ? 90 : job.baseRotationDeg;
     placedItems.push({
       instanceId: job.instanceId,
       itemId: job.itemId,
@@ -189,7 +200,8 @@ export function packGangSheet(
       yCm: Number((config.topBottomMarginCm + bestNode.y).toFixed(3)),
       wCm: Number(bestArtworkW.toFixed(3)),
       hCm: Number(bestArtworkH.toFixed(3)),
-      rotated: bestRotated,
+      rotated: finalRot === 90 || finalRot === 270,
+      rotationDeg: finalRot,
     });
 
     maxContentY = Math.max(maxContentY, bestNode.y + bestArtworkH);

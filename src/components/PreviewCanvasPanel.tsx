@@ -5,8 +5,11 @@ import {
   Check,
   Copy,
   Download,
+  FileCode2,
   FileImage,
   Maximize2,
+  Moon,
+  Sun,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -20,9 +23,11 @@ interface PreviewCanvasPanelProps {
   result: PackingResult;
   isExportingPdf: boolean;
   isExportingPng: boolean;
+  isExportingSvg: boolean;
   exportError: string | null;
   onExportPdf: () => void;
   onExportPng: () => void;
+  onExportSvg: () => void;
   onCopyWhatsapp: () => Promise<boolean>;
 }
 
@@ -34,9 +39,11 @@ export function PreviewCanvasPanel({
   result,
   isExportingPdf,
   isExportingPng,
+  isExportingSvg,
   exportError,
   onExportPdf,
   onExportPng,
+  onExportSvg,
   onCopyWhatsapp,
 }: PreviewCanvasPanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -55,6 +62,7 @@ export function PreviewCanvasPanel({
     panY: 0,
   });
   const [copiedWa, setCopiedWa] = useState(false);
+  const [darkSheetBg, setDarkSheetBg] = useState(false);
 
   // Load images for preview canvas into cache
   useEffect(() => {
@@ -147,11 +155,11 @@ export function PreviewCanvasPanel({
     ctx.rect(originX, originY, sheetW, sheetH);
     ctx.clip();
 
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = darkSheetBg ? '#1e293b' : '#ffffff';
     ctx.fillRect(originX, originY, sheetW, sheetH);
 
     const tile = 10;
-    ctx.fillStyle = '#f1f5f9';
+    ctx.fillStyle = darkSheetBg ? '#334155' : '#f1f5f9';
     const startCol = Math.max(0, Math.floor((RULER_SIZE - originX) / tile));
     const endCol = Math.min(
       Math.ceil(sheetW / tile),
@@ -185,17 +193,22 @@ export function PreviewCanvasPanel({
     );
     ctx.restore();
 
-    // Draw placed items
+    // Draw placed items (apply horizontal mirror if mirrorExport is enabled)
+    ctx.save();
+    if (config.mirrorExport) {
+      ctx.translate(originX + sheetW, 0);
+      ctx.scale(-1, 1);
+      ctx.translate(-originX, 0);
+    }
     for (const placed of result.placedItems) {
       const x = originX + placed.xCm * pxPerCm;
       const y = originY + placed.yCm * pxPerCm;
       const w = placed.wCm * pxPerCm;
       const h = placed.hCm * pxPerCm;
 
-      // Frustum cull
+      // Frustum cull (skip horizontal cull when mirrored)
       if (
-        x + w < RULER_SIZE ||
-        x > width ||
+        (!config.mirrorExport && (x + w < RULER_SIZE || x > width)) ||
         y + h < RULER_SIZE ||
         y > height
       ) {
@@ -203,11 +216,20 @@ export function PreviewCanvasPanel({
       }
 
       const img = imageCacheRef.current.get(placed.itemId);
+      const rot = placed.rotationDeg ?? (placed.rotated ? 90 : 0);
       if (img && img.complete && img.naturalWidth > 0) {
         ctx.save();
-        if (placed.rotated) {
+        if (rot === 90) {
           ctx.translate(x + w, y);
           ctx.rotate(Math.PI / 2);
+          ctx.drawImage(img, 0, 0, h, w);
+        } else if (rot === 180) {
+          ctx.translate(x + w, y + h);
+          ctx.rotate(Math.PI);
+          ctx.drawImage(img, 0, 0, w, h);
+        } else if (rot === 270) {
+          ctx.translate(x, y + h);
+          ctx.rotate(-Math.PI / 2);
           ctx.drawImage(img, 0, 0, h, w);
         } else {
           ctx.drawImage(img, x, y, w, h);
@@ -218,19 +240,22 @@ export function PreviewCanvasPanel({
         ctx.fillRect(x, y, w, h);
       }
 
-      // Bounding box / Cut marks
-      ctx.save();
-      if (config.showCutMarks) {
-        ctx.strokeStyle = 'rgba(30, 41, 59, 0.75)';
-        ctx.lineWidth = 1;
-        ctx.setLineDash([4, 3]);
-      } else {
-        ctx.strokeStyle = 'rgba(59, 130, 246, 0.35)';
-        ctx.lineWidth = 0.75;
+      // Bounding box / Cut marks (hide noisy overlapping boxes in shape mode unless cut marks enabled)
+      if (config.showCutMarks || config.packingMode !== 'shape') {
+        ctx.save();
+        if (config.showCutMarks) {
+          ctx.strokeStyle = 'rgba(30, 41, 59, 0.75)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 3]);
+        } else {
+          ctx.strokeStyle = 'rgba(59, 130, 246, 0.35)';
+          ctx.lineWidth = 0.75;
+        }
+        ctx.strokeRect(x, y, w, h);
+        ctx.restore();
       }
-      ctx.strokeRect(x, y, w, h);
-      ctx.restore();
     }
+    ctx.restore(); // end optional mirror transform
 
     // Actual used length line if items placed
     if (result.totalLengthCm > 0) {
@@ -338,7 +363,7 @@ export function PreviewCanvasPanel({
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('cm', RULER_SIZE / 2, RULER_SIZE / 2);
-  }, [config, result, pxPerCm, pan, imagesVersion]);
+  }, [config, result, pxPerCm, pan, imagesVersion, darkSheetBg]);
 
   // Redraw on resize
   useEffect(() => {
@@ -455,6 +480,37 @@ export function PreviewCanvasPanel({
 
         {/* Zoom Controls */}
         <div className="flex items-center gap-2">
+          {config.mirrorExport && (
+            <span className="rounded-md bg-amber-100 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-800">
+              Mirror Aktif
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setDarkSheetBg((v) => !v)}
+            title={
+              darkSheetBg
+                ? 'Ganti latar kanvas ke terang'
+                : 'Ganti latar kanvas ke gelap (untuk desain putih / reflektif)'
+            }
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition ${
+              darkSheetBg
+                ? 'border-slate-700 bg-slate-800 text-amber-300 hover:bg-slate-700'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            {darkSheetBg ? (
+              <>
+                <Sun className="h-3.5 w-3.5" />
+                Terang
+              </>
+            ) : (
+              <>
+                <Moon className="h-3.5 w-3.5" />
+                Gelap
+              </>
+            )}
+          </button>
           <span className="hidden rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium tabular-nums text-slate-500 sm:inline-block">
             {result.computeTimeMs} ms
           </span>
@@ -540,6 +596,17 @@ export function PreviewCanvasPanel({
               {isExportingPdf
                 ? 'Menyusun PDF...'
                 : 'Download PDF Siap Cetak (1:1)'}
+            </button>
+
+            <button
+              type="button"
+              disabled={result.totalItemsPlaced === 0 || isExportingSvg}
+              title="Ekspor SVG Vektor 1:1 (siap buka di CorelDRAW / mesin cutting Polyflex & Reflektif)"
+              onClick={onExportSvg}
+              className="inline-flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <FileCode2 className="h-4 w-4" />
+              {isExportingSvg ? 'Menyusun SVG...' : 'Download SVG Vektor (1:1)'}
             </button>
 
             <button

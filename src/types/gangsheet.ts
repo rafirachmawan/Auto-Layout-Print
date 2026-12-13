@@ -1,4 +1,17 @@
-export type RollPreset = '60' | '30' | 'custom';
+export type RollPreset = '60' | '30' | '110' | '160' | 'custom';
+
+export type PackingMode = 'rect' | 'shape';
+
+export type RotationDeg = 0 | 90 | 180 | 270;
+
+export interface AlphaMask {
+  width: number;
+  height: number;
+  /** Compact binary mask (1 = opaque, 0 = transparent), length = width * height */
+  data: Uint8Array;
+  /** Fraction of opaque pixels inside the trimmed bounding box (0..1) */
+  fillRatio: number;
+}
 
 export interface PixelSize {
   w: number;
@@ -17,6 +30,22 @@ export interface TrimBox {
   maxY: number;
 }
 
+export interface SvgViewBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface PresetRegion {
+  label: string;
+  /** Pixel coordinates relative to trimmedPx */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface DesignItem {
   id: string;
   fileName: string;
@@ -27,11 +56,24 @@ export interface DesignItem {
   targetCm: CmSize;
   qty: number;
   lockOrientation: boolean;
+  /** Manual rotation angle in degrees (0..359, supports 10° fine steps as well as 90°/180°/270°) */
+  manualRotationDeg: number;
+  /** Original 0° trimmed PNG blob preserved so repeated angle adjustments never compound blur */
+  baseTrimmedBlob?: Blob;
+  baseTrimmedPx?: PixelSize;
   dpi: number;
   dpiWarning: boolean;
   exceedsWidthError?: string;
   trimmedBlob: Blob;
   objectUrl: string;
+  alphaMask: AlphaMask;
+  /** Pure vector SVG source (present when imported from .svg or CorelDRAW vector selection) */
+  vectorSvg?: string;
+  /** Trimmed viewBox in SVG coordinates aligned 1:1 with trimmedPx */
+  vectorViewBox?: SvgViewBox;
+  isVector?: boolean;
+  /** Exact top-level group bounding boxes from CorelDRAW (.cdr) or .svg */
+  presetRegions?: PresetRegion[];
 }
 
 export interface GangSheetConfig {
@@ -40,8 +82,10 @@ export interface GangSheetConfig {
   sideMarginCm: number;
   topBottomMarginCm: number;
   gapCm: number;
+  packingMode: PackingMode;
   allowRotation: boolean;
   showCutMarks: boolean;
+  mirrorExport: boolean;
   pricePerMeter: number;
   clientName: string;
   clientWhatsapp: string;
@@ -54,6 +98,8 @@ export interface PackableItem {
   hCm: number;
   qty: number;
   lockOrientation: boolean;
+  manualRotationDeg?: RotationDeg;
+  alphaMask?: AlphaMask;
 }
 
 export interface PlacedItem {
@@ -65,6 +111,7 @@ export interface PlacedItem {
   wCm: number;
   hCm: number;
   rotated: boolean;
+  rotationDeg: RotationDeg;
 }
 
 export interface PackingResult {

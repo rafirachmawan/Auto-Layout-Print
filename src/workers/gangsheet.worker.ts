@@ -1,6 +1,12 @@
-import { computeTrimBoundingBox } from '@/lib/autoTrim';
+import { computeAlphaMask, computeTrimBoundingBox } from '@/lib/autoTrim';
 import { packGangSheet } from '@/lib/maxrects';
-import { GangSheetConfig, PackableItem, TrimBox } from '@/types/gangsheet';
+import { packGangSheetTrueShape } from '@/lib/trueShapePacker';
+import {
+  AlphaMask,
+  GangSheetConfig,
+  PackableItem,
+  TrimBox,
+} from '@/types/gangsheet';
 
 export type WorkerRequest =
   | {
@@ -24,10 +30,12 @@ export type WorkerResponse =
       trimmedPx: { w: number; h: number };
       trimBox: TrimBox;
       trimmedBlob: Blob;
+      alphaMask: AlphaMask;
     }
   | {
       type: 'PACK_RESULT';
       requestId: string;
+      packingMode: GangSheetConfig['packingMode'];
       result: ReturnType<typeof packGangSheet>;
     }
   | {
@@ -41,10 +49,14 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 
   try {
     if (msg.type === 'PACK') {
-      const result = packGangSheet(msg.items, msg.config);
+      const result =
+        msg.config.packingMode === 'shape'
+          ? packGangSheetTrueShape(msg.items, msg.config)
+          : packGangSheet(msg.items, msg.config);
       const response: WorkerResponse = {
         type: 'PACK_RESULT',
         requestId: msg.requestId,
+        packingMode: msg.config.packingMode,
         result,
       };
       self.postMessage(response);
@@ -87,6 +99,12 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 
       const trimmedW = trimBox.maxX - trimBox.minX + 1;
       const trimmedH = trimBox.maxY - trimBox.minY + 1;
+      const alphaMask = computeAlphaMask(
+        imageData.data,
+        origW,
+        trimBox,
+        Math.max(24, msg.alphaThreshold ?? 10)
+      );
 
       const outCanvas = new OffscreenCanvas(trimmedW, trimmedH);
       const outCtx = outCanvas.getContext('2d');
@@ -108,6 +126,12 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 
       const trimmedBlob = await outCanvas.convertToBlob({ type: 'image/png' });
 
+      // Release large OffscreenCanvas backing stores immediately to prevent OOM on multi-file batches
+      canvas.width = 0;
+      canvas.height = 0;
+      outCanvas.width = 0;
+      outCanvas.height = 0;
+
       const response: WorkerResponse = {
         type: 'AUTO_TRIM_RESULT',
         requestId: msg.requestId,
@@ -115,6 +139,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         trimmedPx: { w: trimmedW, h: trimmedH },
         trimBox,
         trimmedBlob,
+        alphaMask,
       };
       self.postMessage(response);
     }

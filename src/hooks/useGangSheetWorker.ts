@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { autoTrimPngMainThread, AutoTrimOutput } from '@/lib/autoTrim';
 import { packGangSheet } from '@/lib/maxrects';
+import { packGangSheetTrueShape } from '@/lib/trueShapePacker';
 import {
   GangSheetConfig,
   PackableItem,
@@ -37,14 +38,22 @@ export function useGangSheetWorker() {
       if (msg.type === 'ERROR') {
         pending.reject(new Error(msg.message));
       } else if (msg.type === 'AUTO_TRIM_RESULT') {
+        if (!msg.alphaMask) {
+          pending.reject(new Error('STALE_WORKER'));
+          return;
+        }
         pending.resolve({
           originalPx: msg.originalPx,
           trimmedPx: msg.trimmedPx,
           trimBox: msg.trimBox,
           trimmedBlob: msg.trimmedBlob,
+          alphaMask: msg.alphaMask,
         });
       } else if (msg.type === 'PACK_RESULT') {
-        pending.resolve(msg.result);
+        pending.resolve({
+          packingMode: msg.packingMode,
+          result: msg.result,
+        });
       }
     };
 
@@ -86,7 +95,8 @@ export function useGangSheetWorker() {
     } catch (err) {
       if (
         err instanceof Error &&
-        err.message === 'OFFSCREEN_CANVAS_UNSUPPORTED'
+        (err.message === 'OFFSCREEN_CANVAS_UNSUPPORTED' ||
+          err.message === 'STALE_WORKER')
       ) {
         return autoTrimPngMainThread(file, 10);
       }
@@ -101,11 +111,16 @@ export function useGangSheetWorker() {
     ): Promise<PackingResult> => {
       const worker = workerRef.current;
       if (!worker) {
-        return packGangSheet(items, config);
+        return config.packingMode === 'shape'
+          ? packGangSheetTrueShape(items, config)
+          : packGangSheet(items, config);
       }
 
       const requestId = `pack_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      return new Promise<PackingResult>((resolve, reject) => {
+      const res = await new Promise<{
+        packingMode?: GangSheetConfig['packingMode'];
+        result: PackingResult;
+      }>((resolve, reject) => {
         pendingRef.current.set(requestId, {
           resolve: resolve as (v: unknown) => void,
           reject,
@@ -118,6 +133,12 @@ export function useGangSheetWorker() {
         };
         worker.postMessage(req);
       });
+
+      // Fallback if an outdated HMR worker ignored packingMode: 'shape'
+      if (config.packingMode === 'shape' && res.packingMode !== 'shape') {
+        return packGangSheetTrueShape(items, config);
+      }
+      return res.result;
     },
     []
   );
