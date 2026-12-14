@@ -70,7 +70,7 @@ if ($candidates.Count -eq 0) {
 $selected = $candidates | Select-Object -First 1
 $wasRunning = @(Get-Process -Name "CorelDRW" -ErrorAction SilentlyContinue).Count -gt 0
 
-$refs = @($selected.VgDll)
+$refs = @($selected.VgDll, "Microsoft.CSharp")
 if ($selected.CdDll) { $refs += $selected.CdDll }
 
 $csCode = @"
@@ -97,36 +97,36 @@ public static class CorelNativeCdrExporter {
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
-    private static void HideAppWindow(IVGApplication app) {
+    private static void HideAppWindow(dynamic app) {
         try { app.Visible = false; } catch { }
         try {
-            IntPtr hwnd = new IntPtr(app.AppWindow.Handle);
+            IntPtr hwnd = new IntPtr((long)app.AppWindow.Handle);
             if (hwnd != IntPtr.Zero) {
                 ShowWindow(hwnd, 0); // SW_HIDE
             }
         } catch { }
     }
 
-    private static Shape FindShapeByStaticId(Page page, int staticId) {
+    private static dynamic FindShapeByStaticId(dynamic page, int staticId) {
         if (staticId <= 0) return null;
-        int count = page.Shapes.Count;
+        int count = (int)page.Shapes.Count;
         for (int i = 1; i <= count; i++) {
-            Shape sh = page.Shapes[i];
-            if (sh.StaticID == staticId) return sh;
+            dynamic sh = page.Shapes[i];
+            if ((int)sh.StaticID == staticId) return sh;
         }
         return null;
     }
 
-    private static Shape FindSubShapeByStaticId(Shape parent, int staticId, int depth) {
+    private static dynamic FindSubShapeByStaticId(dynamic parent, int staticId, int depth) {
         if (parent == null || staticId <= 0 || depth > 8) return null;
-        if (parent.StaticID == staticId) return parent;
+        if ((int)parent.StaticID == staticId) return parent;
         try {
-            if (parent.Type == cdrShapeType.cdrGroupShape && parent.Shapes != null) {
-                int c = parent.Shapes.Count;
+            if ((int)parent.Type == (int)cdrShapeType.cdrGroupShape && parent.Shapes != null) {
+                int c = (int)parent.Shapes.Count;
                 for (int i = 1; i <= c; i++) {
-                    Shape sub = parent.Shapes[i];
-                    if (sub.StaticID == staticId) return sub;
-                    Shape found = FindSubShapeByStaticId(sub, staticId, depth + 1);
+                    dynamic sub = parent.Shapes[i];
+                    if ((int)sub.StaticID == staticId) return sub;
+                    dynamic found = FindSubShapeByStaticId(sub, staticId, depth + 1);
                     if (found != null) return found;
                 }
             }
@@ -144,22 +144,26 @@ public static class CorelNativeCdrExporter {
         string outputPath,
         bool wasRunning
     ) {
-        IVGApplication app = null;
-        IVGDocument outDoc = null;
-        Dictionary<string, IVGDocument> srcDocs = new Dictionary<string, IVGDocument>(StringComparer.OrdinalIgnoreCase);
+        dynamic app = null;
+        dynamic outDoc = null;
+        Dictionary<string, dynamic> srcDocs = new Dictionary<string, dynamic>(StringComparer.OrdinalIgnoreCase);
         int placedCount = 0;
 
         try {
             if (wasRunning) {
                 try {
-                    app = (IVGApplication)Marshal.GetActiveObject(progId);
+                    app = Marshal.GetActiveObject(progId);
                 } catch {
-                    Type t = Type.GetTypeFromProgID(progId);
-                    app = (IVGApplication)Activator.CreateInstance(t);
+                    try {
+                        app = Marshal.GetActiveObject("CorelDRAW.Application");
+                    } catch {
+                        Type t = Type.GetTypeFromProgID(progId) ?? Type.GetTypeFromProgID("CorelDRAW.Application");
+                        app = Activator.CreateInstance(t);
+                    }
                 }
             } else {
-                Type t = Type.GetTypeFromProgID(progId);
-                app = (IVGApplication)Activator.CreateInstance(t);
+                Type t = Type.GetTypeFromProgID(progId) ?? Type.GetTypeFromProgID("CorelDRAW.Application");
+                app = Activator.CreateInstance(t);
                 HideAppWindow(app);
             }
 
@@ -182,7 +186,7 @@ public static class CorelNativeCdrExporter {
             }
 
             // Cache each unique master shape inside outDoc so duplicates use fast Duplicate()
-            Dictionary<string, Shape> masterShapes = new Dictionary<string, Shape>();
+            Dictionary<string, dynamic> masterShapes = new Dictionary<string, dynamic>();
 
             if (firstCdrPath != null) {
                 File.Copy(firstCdrPath, outputPath, true);
@@ -211,17 +215,18 @@ public static class CorelNativeCdrExporter {
                 }
 
                 // Collect masters from firstCdrPath pages and move them off-page temporarily
-                for (int pIdx = 1; pIdx <= outDoc.Pages.Count; pIdx++) {
-                    Page pg = outDoc.Pages[pIdx];
+                int outPagesCount = (int)outDoc.Pages.Count;
+                for (int pIdx = 1; pIdx <= outPagesCount; pIdx++) {
+                    dynamic pg = outDoc.Pages[pIdx];
                     pg.Activate();
 
-                    if (needWholePageOnFirst && pg.Shapes.Count > 0) {
-                        Shape wholeGrp = (pg.Shapes.Count > 1) ? pg.Shapes.All().Group() : pg.Shapes[1];
+                    if (needWholePageOnFirst && (int)pg.Shapes.Count > 0) {
+                        dynamic wholeGrp = ((int)pg.Shapes.Count > 1) ? pg.Shapes.All().Group() : pg.Shapes[1];
                         if (pIdx > 1) {
                             wholeGrp.MoveToLayer(outDoc.Pages[1].ActiveLayer);
                         }
                         try {
-                            double origA = wholeGrp.RotationAngle;
+                            double origA = (double)wholeGrp.RotationAngle;
                             if (Math.Abs(origA) > 0.05 && Math.Abs(origA - 360.0) > 0.05) {
                                 wholeGrp.RotationAngle = 0;
                             }
@@ -231,33 +236,35 @@ public static class CorelNativeCdrExporter {
                         continue;
                     }
 
-                    List<Shape> toDelete = new List<Shape>();
-                    for (int sIdx = 1; sIdx <= pg.Shapes.Count; sIdx++) {
-                        Shape sh = pg.Shapes[sIdx];
-                        if (neededStaticIdsOnFirst.Contains(sh.StaticID)) {
+                    List<dynamic> toDelete = new List<dynamic>();
+                    int pgShCount = (int)pg.Shapes.Count;
+                    for (int sIdx = 1; sIdx <= pgShCount; sIdx++) {
+                        dynamic sh = pg.Shapes[sIdx];
+                        int shStaticId = (int)sh.StaticID;
+                        if (neededStaticIdsOnFirst.Contains(shStaticId)) {
                             if (pIdx > 1) {
                                 sh.MoveToLayer(outDoc.Pages[1].ActiveLayer);
                             }
                             try {
-                                double origA = sh.RotationAngle;
+                                double origA = (double)sh.RotationAngle;
                                 if (Math.Abs(origA) > 0.05 && Math.Abs(origA - 360.0) > 0.05) {
                                     sh.RotationAngle = 0;
                                 }
                             } catch { }
                             int remSubId;
-                            if (removeSubByStaticId.TryGetValue(sh.StaticID, out remSubId) && remSubId > 0 && remSubId != sh.StaticID) {
-                                Shape qrSub = FindSubShapeByStaticId(sh, remSubId, 0);
+                            if (removeSubByStaticId.TryGetValue(shStaticId, out remSubId) && remSubId > 0 && remSubId != shStaticId) {
+                                dynamic qrSub = FindSubShapeByStaticId(sh, remSubId, 0);
                                 if (qrSub != null) {
                                     try { qrSub.Delete(); } catch { }
                                 }
                             }
-                            string mKey = firstCdrPath + "|" + pIdx + "|" + sh.StaticID;
+                            string mKey = firstCdrPath + "|" + pIdx + "|" + shStaticId;
                             masterShapes[mKey] = sh;
                         } else {
                             toDelete.Add(sh);
                         }
                     }
-                    foreach (Shape delSh in toDelete) {
+                    foreach (dynamic delSh in toDelete) {
                         try { delSh.Delete(); } catch { }
                     }
                 }
@@ -278,16 +285,16 @@ public static class CorelNativeCdrExporter {
             }
 
             outDoc.ActivePage.SetSize(rollWidthCm, totalLengthCm);
-            double pageLeft = outDoc.ActivePage.LeftX;
-            double pageTop = outDoc.ActivePage.TopY;
+            double pageLeft = (double)outDoc.ActivePage.LeftX;
+            double pageTop = (double)outDoc.ActivePage.TopY;
 
             // Park master shapes off-page temporarily so they don't overlap the roll area
-            foreach (KeyValuePair<string, Shape> kv in masterShapes) {
+            foreach (KeyValuePair<string, dynamic> kv in masterShapes) {
                 try { kv.Value.SetPosition(pageLeft - rollWidthCm - 100, pageTop + 100); } catch { }
             }
 
             foreach (CdrPlacementItem item in placements) {
-                Shape placedShape = null;
+                dynamic placedShape = null;
                 bool hasCdr = !string.IsNullOrEmpty(item.CdrPath) && File.Exists(item.CdrPath);
 
                 if (hasCdr) {
@@ -296,7 +303,7 @@ public static class CorelNativeCdrExporter {
                         outDoc.Activate();
                         placedShape = masterShapes[masterKey].Duplicate(0, 0);
                     } else {
-                        IVGDocument srcDoc;
+                        dynamic srcDoc;
                         if (!srcDocs.TryGetValue(item.CdrPath, out srcDoc)) {
                             srcDoc = app.OpenDocument(item.CdrPath, 0);
                             if (!wasRunning) {
@@ -307,16 +314,16 @@ public static class CorelNativeCdrExporter {
                         }
 
                         srcDoc.Activate();
-                        int pIdx = Math.Max(1, Math.Min(srcDoc.Pages.Count, item.PageIndex));
-                        Page srcPage = srcDoc.Pages[pIdx];
+                        int pIdx = Math.Max(1, Math.Min((int)srcDoc.Pages.Count, item.PageIndex));
+                        dynamic srcPage = srcDoc.Pages[pIdx];
                         srcPage.Activate();
 
                         bool copied = false;
                         if (item.ShapeStaticId > 0) {
-                            Shape target = FindShapeByStaticId(srcPage, item.ShapeStaticId);
+                            dynamic target = FindShapeByStaticId(srcPage, item.ShapeStaticId);
                             if (target != null) {
                                 if (item.RemoveSubStaticId > 0 && item.RemoveSubStaticId != item.ShapeStaticId) {
-                                    Shape qrSub = FindSubShapeByStaticId(target, item.RemoveSubStaticId, 0);
+                                    dynamic qrSub = FindSubShapeByStaticId(target, item.RemoveSubStaticId, 0);
                                     if (qrSub != null) {
                                         try { qrSub.Delete(); } catch { }
                                     }
@@ -324,7 +331,7 @@ public static class CorelNativeCdrExporter {
                                 target.Copy();
                                 copied = true;
                             }
-                        } else if (srcPage.Shapes.Count > 0) {
+                        } else if ((int)srcPage.Shapes.Count > 0) {
                             srcPage.Shapes.All().Copy();
                             copied = true;
                         }
@@ -332,11 +339,11 @@ public static class CorelNativeCdrExporter {
                         if (copied) {
                             outDoc.Activate();
                             outDoc.ActiveLayer.Paste();
-                            ShapeRange sr = outDoc.SelectionRange;
-                            if (sr != null && sr.Count > 0) {
-                                placedShape = (sr.Count > 1) ? sr.Group() : sr[1];
+                            dynamic sr = outDoc.SelectionRange;
+                            if (sr != null && (int)sr.Count > 0) {
+                                placedShape = ((int)sr.Count > 1) ? sr.Group() : sr[1];
                                 try {
-                                    double origA = placedShape.RotationAngle;
+                                    double origA = (double)placedShape.RotationAngle;
                                     if (Math.Abs(origA) > 0.05 && Math.Abs(origA - 360.0) > 0.05) {
                                         placedShape.RotationAngle = 0;
                                     }
@@ -352,9 +359,9 @@ public static class CorelNativeCdrExporter {
                 if (placedShape == null && !string.IsNullOrEmpty(item.FallbackPngPath) && File.Exists(item.FallbackPngPath)) {
                     outDoc.Activate();
                     outDoc.ActiveLayer.Import(item.FallbackPngPath, cdrFilter.cdrPNG, null);
-                    ShapeRange sr = outDoc.SelectionRange;
-                    if (sr != null && sr.Count > 0) {
-                        placedShape = (sr.Count > 1) ? sr.Group() : sr[1];
+                    dynamic sr = outDoc.SelectionRange;
+                    if (sr != null && (int)sr.Count > 0) {
+                        placedShape = ((int)sr.Count > 1) ? sr.Group() : sr[1];
                     }
                 }
 
@@ -370,8 +377,8 @@ public static class CorelNativeCdrExporter {
 
                 // Preserve 100% exact original CorelDRAW dimensions unless user explicitly resized the item (>0.15 cm diff)
                 if (item.WCm > 0.01 && item.HCm > 0.01) {
-                    double curW = placedShape.SizeWidth;
-                    double curH = placedShape.SizeHeight;
+                    double curW = (double)placedShape.SizeWidth;
+                    double curH = (double)placedShape.SizeHeight;
                     if (Math.Abs(curW - item.WCm) > 0.15 || Math.Abs(curH - item.HCm) > 0.15) {
                         placedShape.SetSize(item.WCm, item.HCm);
                     }
@@ -388,14 +395,14 @@ public static class CorelNativeCdrExporter {
                 placedCount++;
 
                 if (showCutMarks) {
-                    Shape rect = outDoc.ActiveLayer.CreateRectangle(leftCm, topCm, leftCm + item.WCm, topCm - item.HCm);
+                    dynamic rect = outDoc.ActiveLayer.CreateRectangle(leftCm, topCm, leftCm + item.WCm, topCm - item.HCm);
                     rect.Fill.ApplyNoFill();
                     rect.Outline.SetProperties(0.02, null, null, null, null, cdrTriState.cdrFalse, cdrTriState.cdrFalse, cdrOutlineLineCaps.cdrOutlineButtLineCaps, cdrOutlineLineJoin.cdrOutlineMiterLineJoin, 0, 0, 0, 0, 0);
                 }
             }
 
             // Delete off-page master clones used for fast duplication
-            foreach (KeyValuePair<string, Shape> kv in masterShapes) {
+            foreach (KeyValuePair<string, dynamic> kv in masterShapes) {
                 try { kv.Value.Delete(); } catch { }
             }
 
@@ -407,7 +414,7 @@ public static class CorelNativeCdrExporter {
             }
             return placedCount;
         } finally {
-            foreach (KeyValuePair<string, IVGDocument> kv in srcDocs) {
+            foreach (KeyValuePair<string, dynamic> kv in srcDocs) {
                 try { kv.Value.Dirty = false; } catch { }
                 try { kv.Value.Close(); } catch { }
                 try { Marshal.ReleaseComObject(kv.Value); } catch { }

@@ -1,4 +1,4 @@
-﻿param(
+param(
     [Parameter(Mandatory = $true)]
     [string]$InputPath,
     [Parameter(Mandatory = $true)]
@@ -78,7 +78,7 @@ if ($candidates.Count -gt 0) {
     $wasRunning = @(Get-Process -Name "CorelDRW" -ErrorAction SilentlyContinue).Count -gt 0
 
     try {
-        $refs = @($selected.VgDll)
+        $refs = @($selected.VgDll, "Microsoft.CSharp")
         if ($selected.CdDll) { $refs += $selected.CdDll }
 
         $csCode = @"
@@ -111,22 +111,22 @@ public static class CorelCdrExporter {
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
-    private static void HideAppWindow(IVGApplication app) {
+    private static void HideAppWindow(dynamic app) {
         try { app.Visible = false; } catch { }
         try {
-            IntPtr hwnd = new IntPtr(app.AppWindow.Handle);
+            IntPtr hwnd = new IntPtr((long)app.AppWindow.Handle);
             if (hwnd != IntPtr.Zero) {
                 ShowWindow(hwnd, 0); // SW_HIDE
             }
         } catch { }
     }
 
-    private static string TryExportSvg(IVGApplication app, IVGDocument doc, string svgPath, string svgFileName, cdrExportRange range) {
+    private static string TryExportSvg(dynamic app, dynamic doc, string svgPath, string svgFileName, cdrExportRange range) {
         try {
-            StructExportOptions sOpt = app.CreateStructExportOptions();
+            dynamic sOpt = app.CreateStructExportOptions();
             sOpt.Overwrite = true;
             sOpt.UseColorProfile = true;
-            ExportFilter sFlt = doc.ExportEx(
+            dynamic sFlt = doc.ExportEx(
                 svgPath,
                 cdrFilter.cdrSVG,
                 range,
@@ -145,21 +145,25 @@ public static class CorelCdrExporter {
     }
 
     public static ExportedCdrPage[] Convert(string progId, string inputPath, string outDir, string safeBase, int dpi, bool wasRunning) {
-        IVGApplication app = null;
-        IVGDocument doc = null;
+        dynamic app = null;
+        dynamic doc = null;
         List<ExportedCdrPage> results = new List<ExportedCdrPage>();
 
         try {
             if (wasRunning) {
                 try {
-                    app = (IVGApplication)Marshal.GetActiveObject(progId);
+                    app = Marshal.GetActiveObject(progId);
                 } catch {
-                    Type t = Type.GetTypeFromProgID(progId);
-                    app = (IVGApplication)Activator.CreateInstance(t);
+                    try {
+                        app = Marshal.GetActiveObject("CorelDRAW.Application");
+                    } catch {
+                        Type t = Type.GetTypeFromProgID(progId) ?? Type.GetTypeFromProgID("CorelDRAW.Application");
+                        app = Activator.CreateInstance(t);
+                    }
                 }
             } else {
-                Type t = Type.GetTypeFromProgID(progId);
-                app = (IVGApplication)Activator.CreateInstance(t);
+                Type t = Type.GetTypeFromProgID(progId) ?? Type.GetTypeFromProgID("CorelDRAW.Application");
+                app = Activator.CreateInstance(t);
                 HideAppWindow(app);
             }
 
@@ -184,10 +188,10 @@ public static class CorelCdrExporter {
             const int MAX_EXPORT_PX = 6000;
 
             for (int i = 1; i <= pageCount; i++) {
-                Page page = doc.Pages[i];
+                dynamic page = doc.Pages[i];
                 page.Activate();
 
-                if (page.Shapes.Count == 0 && pageCount > 1) {
+                if ((int)page.Shapes.Count == 0 && pageCount > 1) {
                     continue;
                 }
 
@@ -197,23 +201,23 @@ public static class CorelCdrExporter {
                 double allTop = 0;
                 List<ExportedCdrGroup> pageGroups = new List<ExportedCdrGroup>();
                 try {
-                    ShapeRange sr = page.Shapes.All();
-                    if (sr != null && sr.Count > 0) {
-                        wCm = sr.SizeWidth;
-                        hCm = sr.SizeHeight;
-                        allLeft = sr.LeftX;
-                        allTop = sr.TopY;
+                    dynamic sr = page.Shapes.All();
+                    if (sr != null && (int)sr.Count > 0) {
+                        wCm = (double)sr.SizeWidth;
+                        hCm = (double)sr.SizeHeight;
+                        allLeft = (double)sr.LeftX;
+                        allTop = (double)sr.TopY;
 
-                        int shapeCount = page.Shapes.Count;
+                        int shapeCount = (int)page.Shapes.Count;
                         if (wCm > 0 && hCm > 0 && shapeCount > 1) {
                             for (int sIdx = 1; sIdx <= shapeCount && pageGroups.Count < 100; sIdx++) {
-                                Shape sh = page.Shapes[sIdx];
-                                double sw = sh.SizeWidth;
-                                double shH = sh.SizeHeight;
+                                dynamic sh = page.Shapes[sIdx];
+                                double sw = (double)sh.SizeWidth;
+                                double shH = (double)sh.SizeHeight;
                                 if (sw <= 0.05 || shH <= 0.05) continue;
 
-                                double xNorm = Math.Max(0, Math.Min(1, (sh.LeftX - allLeft) / wCm));
-                                double yNorm = Math.Max(0, Math.Min(1, (allTop - sh.TopY) / hCm));
+                                double xNorm = Math.Max(0, Math.Min(1, ((double)sh.LeftX - allLeft) / wCm));
+                                double yNorm = Math.Max(0, Math.Min(1, (allTop - (double)sh.TopY) / hCm));
                                 double wNorm = Math.Max(0, Math.Min(1 - xNorm, sw / wCm));
                                 double hNorm = Math.Max(0, Math.Min(1 - yNorm, shH / hCm));
 
@@ -221,8 +225,9 @@ public static class CorelCdrExporter {
                                 if (wNorm > 0.96 && hNorm > 0.96) continue;
                                 if (wNorm * hNorm < 0.0003) continue;
 
-                                string lbl = !string.IsNullOrWhiteSpace(sh.Name)
-                                    ? sh.Name
+                                string shName = (string)sh.Name;
+                                string lbl = !string.IsNullOrWhiteSpace(shName)
+                                    ? shName
                                     : ("Grup " + (pageGroups.Count + 1));
 
                                 pageGroups.Add(new ExportedCdrGroup {
@@ -248,12 +253,12 @@ public static class CorelCdrExporter {
 
                 // If the page has 2..80 top-level groups/objects (e.g. DTF batches or full team sublimation jersey sets),
                 // export each group individually with its exact CorelDRAW cm size!
-                List<Shape> splitShapes = new List<Shape>();
+                List<dynamic> splitShapes = new List<dynamic>();
                 if (wCm > 0 && hCm > 0 && topShapeCount >= 2 && topShapeCount <= 80) {
                     for (int sIdx = 1; sIdx <= topShapeCount; sIdx++) {
-                        Shape sh = page.Shapes[sIdx];
-                        double sw = sh.SizeWidth;
-                        double shH = sh.SizeHeight;
+                        dynamic sh = page.Shapes[sIdx];
+                        double sw = (double)sh.SizeWidth;
+                        double shH = (double)sh.SizeHeight;
                         if (sw < 0.3 || shH < 0.3) continue;
                         // Skip full-canvas background rectangle
                         if (sw > wCm * 0.96 && shH > hCm * 0.96) continue;
@@ -261,11 +266,11 @@ public static class CorelCdrExporter {
                     }
                     // Sort top-to-bottom, left-to-right
                     splitShapes.Sort((a, b) => {
-                        double ay = (allTop - a.TopY) / Math.Max(1, hCm);
-                        double by = (allTop - b.TopY) / Math.Max(1, hCm);
+                        double ay = (allTop - (double)a.TopY) / Math.Max(1, hCm);
+                        double by = (allTop - (double)b.TopY) / Math.Max(1, hCm);
                         int rowDiff = ((int)Math.Floor(ay * 6)) - ((int)Math.Floor(by * 6));
                         if (rowDiff != 0) return rowDiff;
-                        return a.LeftX.CompareTo(b.LeftX);
+                        return ((double)a.LeftX).CompareTo((double)b.LeftX);
                     });
                 }
 
@@ -276,7 +281,7 @@ public static class CorelCdrExporter {
                     int groupTargetDpi = (splitShapes.Count > 15) ? Math.Min(dpi, 150) : dpi;
 
                     for (int gIdx = 0; gIdx < splitShapes.Count; gIdx++) {
-                        Shape sh = splitShapes[gIdx];
+                        dynamic sh = splitShapes[gIdx];
                         // Auto-straighten any rotated design from CorelDRAW back to 0°
                         try {
                             double rotAngle = sh.RotationAngle;
@@ -306,7 +311,7 @@ public static class CorelCdrExporter {
                         string grpOutPath = Path.Combine(outDir, grpTag);
                         string grpSvgPath = Path.Combine(outDir, grpSvgTag);
 
-                        StructExportOptions gOpt = app.CreateStructExportOptions();
+                        dynamic gOpt = app.CreateStructExportOptions();
                         gOpt.ImageType = cdrImageType.cdrRGBColorImage;
                         gOpt.ResolutionX = effDpi;
                         gOpt.ResolutionY = effDpi;
@@ -318,7 +323,7 @@ public static class CorelCdrExporter {
                         gOpt.UseColorProfile = true;
                         gOpt.Overwrite = true;
 
-                        ExportFilter gFlt = doc.ExportEx(
+                        dynamic gFlt = doc.ExportEx(
                             grpOutPath,
                             cdrFilter.cdrPNG,
                             cdrExportRange.cdrSelection,
@@ -356,12 +361,12 @@ public static class CorelCdrExporter {
                 // If single shape on page has a non-zero rotation angle, auto-straighten it to 0°
                 if (topShapeCount == 1) {
                     try {
-                        Shape singleSh = page.Shapes[1];
-                        double singleRot = singleSh.RotationAngle;
+                        dynamic singleSh = page.Shapes[1];
+                        double singleRot = (double)singleSh.RotationAngle;
                         if (Math.Abs(singleRot) > 0.05 && Math.Abs(singleRot - 360.0) > 0.05) {
                             singleSh.RotationAngle = 0;
-                            wCm = singleSh.SizeWidth;
-                            hCm = singleSh.SizeHeight;
+                            wCm = (double)singleSh.SizeWidth;
+                            hCm = (double)singleSh.SizeHeight;
                         }
                     } catch { }
                 }
@@ -380,7 +385,7 @@ public static class CorelCdrExporter {
                 string outPath = Path.Combine(outDir, fileName);
                 string svgOutPath = Path.Combine(outDir, svgFileName);
 
-                StructExportOptions opt = app.CreateStructExportOptions();
+                dynamic opt = app.CreateStructExportOptions();
                 opt.ImageType = cdrImageType.cdrRGBColorImage;
                 opt.ResolutionX = effectiveDpi;
                 opt.ResolutionY = effectiveDpi;
@@ -392,7 +397,7 @@ public static class CorelCdrExporter {
                 opt.UseColorProfile = true;
                 opt.Overwrite = true;
 
-                ExportFilter flt = doc.ExportEx(
+                dynamic flt = doc.ExportEx(
                     outPath,
                     cdrFilter.cdrPNG,
                     cdrExportRange.cdrCurrentPage,
