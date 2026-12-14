@@ -109,57 +109,53 @@ public static class CorelQrHelper {
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
-    private static void HideAppWindow(dynamic app) {
+    private static void HideAppWindow(IVGApplication app) {
         try { app.Visible = false; } catch { }
         try {
-            IntPtr hwnd = new IntPtr((long)app.AppWindow.Handle);
+            IntPtr hwnd = new IntPtr(app.AppWindow.Handle);
             if (hwnd != IntPtr.Zero) {
                 ShowWindow(hwnd, 0);
             }
         } catch { }
     }
 
-    private static dynamic GetApp(string progId, bool wasRunning) {
-        dynamic app = null;
+    private static IVGApplication GetApp(string progId, bool wasRunning) {
+        IVGApplication app = null;
         if (wasRunning) {
             try {
-                app = Marshal.GetActiveObject(progId);
+                app = (IVGApplication)Marshal.GetActiveObject(progId);
             } catch {
-                try {
-                    app = Marshal.GetActiveObject("CorelDRAW.Application");
-                } catch {
-                    Type t = Type.GetTypeFromProgID(progId) ?? Type.GetTypeFromProgID("CorelDRAW.Application");
-                    app = Activator.CreateInstance(t);
-                }
+                Type t = Type.GetTypeFromProgID(progId);
+                app = (IVGApplication)Activator.CreateInstance(t);
             }
         } else {
-            Type t = Type.GetTypeFromProgID(progId) ?? Type.GetTypeFromProgID("CorelDRAW.Application");
-            app = Activator.CreateInstance(t);
+            Type t = Type.GetTypeFromProgID(progId);
+            app = (IVGApplication)Activator.CreateInstance(t);
             HideAppWindow(app);
         }
         return app;
     }
 
-    private static dynamic FindShapeByStaticId(dynamic page, int staticId) {
+    private static Shape FindShapeByStaticId(Page page, int staticId) {
         if (staticId <= 0) return null;
-        int count = (int)page.Shapes.Count;
+        int count = page.Shapes.Count;
         for (int i = 1; i <= count; i++) {
-            dynamic sh = page.Shapes[i];
-            if ((int)sh.StaticID == staticId) return sh;
+            Shape sh = page.Shapes[i];
+            if (sh.StaticID == staticId) return sh;
         }
         return null;
     }
 
-    private static dynamic FindSubShapeByStaticId(dynamic parent, int staticId, int depth) {
+    private static Shape FindSubShapeByStaticId(Shape parent, int staticId, int depth) {
         if (parent == null || staticId <= 0 || depth > 8) return null;
-        if ((int)parent.StaticID == staticId) return parent;
+        if (parent.StaticID == staticId) return parent;
         try {
-            if ((int)parent.Type == (int)cdrShapeType.cdrGroupShape && parent.Shapes != null) {
-                int c = (int)parent.Shapes.Count;
+            if (parent.Type == cdrShapeType.cdrGroupShape && parent.Shapes != null) {
+                int c = parent.Shapes.Count;
                 for (int i = 1; i <= c; i++) {
-                    dynamic sub = parent.Shapes[i];
-                    if ((int)sub.StaticID == staticId) return sub;
-                    dynamic found = FindSubShapeByStaticId(sub, staticId, depth + 1);
+                    Shape sub = parent.Shapes[i];
+                    if (sub.StaticID == staticId) return sub;
+                    Shape found = FindSubShapeByStaticId(sub, staticId, depth + 1);
                     if (found != null) return found;
                 }
             }
@@ -167,38 +163,54 @@ public static class CorelQrHelper {
         return null;
     }
 
-    private static void CollectQrCandidates(dynamic sh, int pageIdx, int topStaticId, string topName, int depth, List<dynamic> outShapes) {
-        if (sh == null || depth > 5) return;
+    private static void CollectQrCandidates(Shape sh, int pageIdx, int topStaticId, string topName, int depth, List<Shape> outShapes) {
+        if (sh == null || depth > 8) return;
         double w = 0, h = 0;
+        string shName = "";
         try {
-            w = (double)sh.SizeWidth;
-            h = (double)sh.SizeHeight;
+            w = sh.SizeWidth;
+            h = sh.SizeHeight;
         } catch { return; }
+        try { shName = (sh.Name ?? "").ToLowerInvariant(); } catch { }
 
-        if (w >= 0.2 && h >= 0.2 && w <= 6.5 && h <= 6.5) {
+        bool nameHint = shName.Contains("qr") || shName.Contains("barcode") || shName.Contains("kode");
+        if (nameHint || (w >= 0.15 && h >= 0.15 && w <= 12.0 && h <= 12.0)) {
             double ratio = w / Math.Max(0.001, h);
-            if (ratio >= 0.65 && ratio <= 1.5) {
+            if (nameHint || (ratio >= 0.5 && ratio <= 2.0)) {
                 outShapes.Add(sh);
-                // If this is already a small square group/bitmap, no need to recurse deeper into individual QR modules
-                if (w <= 4.5 && h <= 4.5) {
+                if (sh.Type == cdrShapeType.cdrBitmapShape) {
                     return;
+                }
+                if (sh.Type == cdrShapeType.cdrGroupShape && w <= 4.5 && h <= 4.5) {
+                    try {
+                        if (sh.Shapes.Count > 25) return;
+                    } catch { }
                 }
             }
         }
 
         try {
-            if ((int)sh.Type == (int)cdrShapeType.cdrGroupShape && sh.Shapes != null) {
-                int c = (int)sh.Shapes.Count;
+            if (sh.Type == cdrShapeType.cdrGroupShape && sh.Shapes != null) {
+                int c = sh.Shapes.Count;
                 for (int i = 1; i <= c; i++) {
                     CollectQrCandidates(sh.Shapes[i], pageIdx, topStaticId, topName, depth + 1, outShapes);
+                }
+            }
+        } catch { }
+
+        try {
+            if (sh.PowerClip != null && sh.PowerClip.Shapes != null) {
+                int pc = sh.PowerClip.Shapes.Count;
+                for (int i = 1; i <= pc; i++) {
+                    CollectQrCandidates(sh.PowerClip.Shapes[i], pageIdx, topStaticId, topName, depth + 1, outShapes);
                 }
             }
         } catch { }
     }
 
     public static QrCandidateInfo[] ScanCandidates(string progId, string inputPath, string outDir, bool wasRunning) {
-        dynamic app = null;
-        dynamic doc = null;
+        IVGApplication app = null;
+        IVGDocument doc = null;
         List<QrCandidateInfo> results = new List<QrCandidateInfo>();
 
         try {
@@ -212,30 +224,28 @@ public static class CorelQrHelper {
             if (doc == null) throw new Exception("CorelDRAW gagal membuka file .cdr.");
             try { doc.Unit = cdrUnit.cdrCentimeter; } catch { }
 
-            int pCount = (int)doc.Pages.Count;
-            for (int pIdx = 1; pIdx <= pCount; pIdx++) {
-                dynamic page = doc.Pages[pIdx];
+            for (int pIdx = 1; pIdx <= doc.Pages.Count; pIdx++) {
+                Page page = doc.Pages[pIdx];
                 page.Activate();
 
-                int sCount = (int)page.Shapes.Count;
-                for (int sIdx = 1; sIdx <= sCount; sIdx++) {
-                    dynamic topSh = page.Shapes[sIdx];
-                    int topId = (int)topSh.StaticID;
+                for (int sIdx = 1; sIdx <= page.Shapes.Count; sIdx++) {
+                    Shape topSh = page.Shapes[sIdx];
+                    int topId = topSh.StaticID;
                     string topName = "";
-                    try { topName = (string)topSh.Name ?? ""; } catch { }
+                    try { topName = topSh.Name ?? ""; } catch { }
 
-                    List<dynamic> candidates = new List<dynamic>();
+                    List<Shape> candidates = new List<Shape>();
                     CollectQrCandidates(topSh, pIdx, topId, topName, 0, candidates);
 
-                    foreach (dynamic cand in candidates) {
-                        int subId = (int)cand.StaticID;
+                    foreach (Shape cand in candidates) {
+                        int subId = cand.StaticID;
                         string fileName = "qr_" + pIdx + "_" + topId + "_" + subId + ".png";
                         string pngPath = Path.Combine(outDir, fileName);
 
                         try {
                             doc.ClearSelection();
                             cand.CreateSelection();
-                            dynamic opt = app.CreateStructExportOptions();
+                            StructExportOptions opt = app.CreateStructExportOptions();
                             opt.Overwrite = true;
                             opt.UseColorProfile = false;
                             opt.Transparent = false;
@@ -243,7 +253,7 @@ public static class CorelQrHelper {
                             opt.ImageType = cdrImageType.cdrRGBColorImage;
                             opt.SizeX = 280;
                             opt.SizeY = 280;
-                            dynamic flt = doc.ExportEx(pngPath, cdrFilter.cdrPNG, cdrExportRange.cdrSelection, opt, null);
+                            ExportFilter flt = doc.ExportEx(pngPath, cdrFilter.cdrPNG, cdrExportRange.cdrSelection, opt, null);
                             if (flt != null) flt.Finish();
 
                             if (File.Exists(pngPath) && new FileInfo(pngPath).Length > 0) {
@@ -277,8 +287,8 @@ public static class CorelQrHelper {
     }
 
     public static RenderedTargetResult[] RenderTargets(string progId, string inputPath, string outDir, RenderTargetItem[] targets, bool wasRunning) {
-        dynamic app = null;
-        dynamic doc = null;
+        IVGApplication app = null;
+        IVGDocument doc = null;
         List<RenderedTargetResult> results = new List<RenderedTargetResult>();
 
         try {
@@ -292,18 +302,17 @@ public static class CorelQrHelper {
             if (doc == null) throw new Exception("CorelDRAW gagal membuka file .cdr.");
             try { doc.Unit = cdrUnit.cdrCentimeter; } catch { }
 
-            int pCount = (int)doc.Pages.Count;
             foreach (RenderTargetItem t in targets) {
-                if (t.PageIndex < 1 || t.PageIndex > pCount) continue;
-                dynamic page = doc.Pages[t.PageIndex];
+                if (t.PageIndex < 1 || t.PageIndex > doc.Pages.Count) continue;
+                Page page = doc.Pages[t.PageIndex];
                 page.Activate();
 
-                dynamic topSh = FindShapeByStaticId(page, t.TopStaticId);
+                Shape topSh = FindShapeByStaticId(page, t.TopStaticId);
                 if (topSh == null) continue;
 
                 // Remove QR sub-shape in memory (document is never saved) so preview & bounding box exclude QR
                 if (t.QrStaticId > 0 && t.QrStaticId != t.TopStaticId) {
-                    dynamic qrSh = FindSubShapeByStaticId(topSh, t.QrStaticId, 0);
+                    Shape qrSh = FindSubShapeByStaticId(topSh, t.QrStaticId, 0);
                     if (qrSh != null) {
                         try { qrSh.Delete(); } catch { }
                     }
@@ -311,8 +320,8 @@ public static class CorelQrHelper {
 
                 double wCm = 0, hCm = 0;
                 try {
-                    wCm = (double)topSh.SizeWidth;
-                    hCm = (double)topSh.SizeHeight;
+                    wCm = topSh.SizeWidth;
+                    hCm = topSh.SizeHeight;
                 } catch { }
                 if (wCm <= 0.01 || hCm <= 0.01) continue;
 
@@ -330,7 +339,7 @@ public static class CorelQrHelper {
                 doc.ClearSelection();
                 topSh.CreateSelection();
 
-                dynamic opt = app.CreateStructExportOptions();
+                StructExportOptions opt = app.CreateStructExportOptions();
                 opt.Overwrite = true;
                 opt.UseColorProfile = true;
                 opt.Transparent = true;
@@ -341,7 +350,7 @@ public static class CorelQrHelper {
                 opt.SizeX = pxW;
                 opt.SizeY = pxH;
 
-                dynamic flt = doc.ExportEx(pngPath, cdrFilter.cdrPNG, cdrExportRange.cdrSelection, opt, null);
+                ExportFilter flt = doc.ExportEx(pngPath, cdrFilter.cdrPNG, cdrExportRange.cdrSelection, opt, null);
                 if (flt != null) flt.Finish();
 
                 if (File.Exists(pngPath) && new FileInfo(pngPath).Length > 0) {
@@ -376,7 +385,7 @@ public static class CorelQrHelper {
 "@
 
 try {
-    Add-Type -TypeDefinition $csCode -ReferencedAssemblies @($selected.VgDll, "Microsoft.CSharp")
+    Add-Type -TypeDefinition $csCode -ReferencedAssemblies @($selected.VgDll)
 
     if ($Mode -eq "scan") {
         $items = [CorelQrHelper]::ScanCandidates($selected.ProgId, $InputPath, $OutDir, $wasRunning)

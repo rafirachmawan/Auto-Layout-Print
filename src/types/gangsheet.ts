@@ -80,6 +80,8 @@ export interface DesignItem {
   trimmedPx: PixelSize;
   trimBox: TrimBox;
   targetCm: CmSize;
+  /** True only when user explicitly changed width in UI */
+  userResized?: boolean;
   qty: number;
   lockOrientation: boolean;
   /** Manual rotation angle in degrees (0..359, supports 10° fine steps as well as 90°/180°/270°) */

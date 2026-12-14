@@ -632,6 +632,7 @@ export async function exportCdrNativeCmyk(
         wCm: placed.wCm,
         hCm: placed.hCm,
         rotationDeg: rot,
+        allowResize: Boolean(item?.userResized),
         cdrSource: useNativeCdr ? item?.cdrSource : undefined,
       };
     });

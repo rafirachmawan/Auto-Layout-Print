@@ -62,6 +62,7 @@ interface ClientPlacement {
   wCm: number;
   hCm: number;
   rotationDeg: number;
+  allowResize?: boolean;
   cdrSource?: {
     token: string;
     pageIndex: number;
@@ -142,6 +143,7 @@ export async function POST(request: NextRequest) {
         wCm: p.wCm,
         hCm: p.hCm,
         rotationDeg: p.rotationDeg,
+        allowResize: Boolean(p.allowResize),
         cdrPath,
         pageIndex: p.cdrSource?.pageIndex ?? 1,
         shapeStaticId: p.cdrSource?.shapeStaticId ?? 0,

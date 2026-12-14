@@ -12,7 +12,6 @@ import { DesignListPanel } from "@/components/DesignListPanel";
 import { PreviewCanvasPanel } from "@/components/PreviewCanvasPanel";
 import { RegionPickerModal } from "@/components/RegionPickerModal";
 import { useGangSheetWorker } from "@/hooks/useGangSheetWorker";
-import { findOptimalStraightenAngle } from "@/lib/autoStraighten";
 import { readPngEmbeddedDpi, rotatePngBlobByAngle } from "@/lib/autoTrim";
 import { exportCdrNativeCmyk, exportPdf1To1 } from "@/lib/exporters";
 import {
@@ -222,59 +221,6 @@ export default function HomePage() {
       window.clearTimeout(timer);
     };
   }, [items, config, packItems, packKey]);
-
-  const maybeAutoStraighten = useCallback(
-    async (item: DesignItem): Promise<DesignItem> => {
-      if (item.presetRegions && item.presetRegions.length > 1) {
-        return item;
-      }
-      try {
-        const { angleDeg } = findOptimalStraightenAngle(
-          item.alphaMask,
-          item.trimmedPx,
-        );
-        if (angleDeg === 0) return item;
-
-        const baseBlob = item.trimmedBlob;
-        const basePx = item.trimmedPx;
-        const cmPerPx = item.targetCm.w / Math.max(1, item.trimmedPx.w);
-        const rotatedFile = await rotatePngBlobByAngle(
-          baseBlob,
-          angleDeg,
-          item.fileName,
-        );
-        const trimmed = await trimFile(rotatedFile);
-        const newW = Math.max(
-          0.5,
-          Number((trimmed.trimmedPx.w * cmPerPx).toFixed(1)),
-        );
-        const newH = calculateHeightFromWidth(
-          newW,
-          trimmed.trimmedPx.w,
-          trimmed.trimmedPx.h,
-        );
-        const dpi = calculateDpi(trimmed.trimmedPx.w, newW);
-        URL.revokeObjectURL(item.objectUrl);
-        return {
-          ...item,
-          trimmedPx: trimmed.trimmedPx,
-          trimBox: trimmed.trimBox,
-          trimmedBlob: trimmed.trimmedBlob,
-          objectUrl: URL.createObjectURL(trimmed.trimmedBlob),
-          alphaMask: trimmed.alphaMask,
-          baseTrimmedBlob: baseBlob,
-          baseTrimmedPx: basePx,
-          targetCm: { w: newW, h: newH },
-          dpi,
-          dpiWarning: item.isVector ? false : dpi < LOW_DPI_THRESHOLD,
-          manualRotationDeg: angleDeg,
-        };
-      } catch {
-        return item;
-      }
-    },
-    [trimFile],
-  );
 
   const handleFilesSelected = useCallback(
     async (fileList: FileList | File[]) => {
@@ -588,32 +534,30 @@ export default function HomePage() {
               };
             }
 
-            processed.push(
-              await maybeAutoStraighten({
-                id: `item_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-                fileName: file.name,
-                fileSize: file.size,
-                originalPx: trimmed.originalPx,
-                trimmedPx: trimmed.trimmedPx,
-                trimBox: trimmed.trimBox,
-                targetCm: { w: defaultW, h: defaultH },
-                qty: 1,
-                lockOrientation: false,
-                manualRotationDeg: 0,
-                dpi,
-                dpiWarning:
-                  vectorSvg || pdfSource ? false : dpi < LOW_DPI_THRESHOLD,
-                trimmedBlob: trimmed.trimmedBlob,
-                objectUrl: URL.createObjectURL(trimmed.trimmedBlob),
-                alphaMask: trimmed.alphaMask,
-                vectorSvg,
-                vectorViewBox,
-                isVector: Boolean(vectorSvg || pdfSource),
-                presetRegions,
-                cdrSource,
-                pdfSource,
-              }),
-            );
+            processed.push({
+              id: `item_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+              fileName: file.name,
+              fileSize: file.size,
+              originalPx: trimmed.originalPx,
+              trimmedPx: trimmed.trimmedPx,
+              trimBox: trimmed.trimBox,
+              targetCm: { w: defaultW, h: defaultH },
+              qty: 1,
+              lockOrientation: false,
+              manualRotationDeg: 0,
+              dpi,
+              dpiWarning:
+                vectorSvg || pdfSource ? false : dpi < LOW_DPI_THRESHOLD,
+              trimmedBlob: trimmed.trimmedBlob,
+              objectUrl: URL.createObjectURL(trimmed.trimmedBlob),
+              alphaMask: trimmed.alphaMask,
+              vectorSvg,
+              vectorViewBox,
+              isVector: Boolean(vectorSvg || pdfSource),
+              presetRegions,
+              cdrSource,
+              pdfSource,
+            });
           } catch (fileErr) {
             const msg =
               fileErr instanceof Error
@@ -645,7 +589,7 @@ export default function HomePage() {
         setProcessingMessage(null);
       }
     },
-    [trimFile, maybeAutoStraighten],
+    [trimFile],
   );
 
   const handleJsonFileSelected = useCallback(
@@ -713,27 +657,25 @@ export default function HomePage() {
           );
           const dpi = calculateDpi(trimmed.trimmedPx.w, defaultW);
 
-          processed.push(
-            await maybeAutoStraighten({
-              id: `item_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
-              fileName: entry.fileName,
-              fileSize: pngFile.size,
-              originalPx: trimmed.originalPx,
-              trimmedPx: trimmed.trimmedPx,
-              trimBox: trimmed.trimBox,
-              targetCm: { w: defaultW, h: defaultH },
-              qty: Math.max(1, entry.qty),
-              lockOrientation: false,
-              manualRotationDeg: 0,
-              dpi,
-              dpiWarning: false,
-              trimmedBlob: trimmed.trimmedBlob,
-              objectUrl: URL.createObjectURL(trimmed.trimmedBlob),
-              alphaMask: trimmed.alphaMask,
-              isVector: true,
-              cdrSource: entry.cdrSource,
-            })
-          );
+          processed.push({
+            id: `item_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+            fileName: entry.fileName,
+            fileSize: pngFile.size,
+            originalPx: trimmed.originalPx,
+            trimmedPx: trimmed.trimmedPx,
+            trimBox: trimmed.trimBox,
+            targetCm: { w: defaultW, h: defaultH },
+            qty: Math.max(1, entry.qty),
+            lockOrientation: false,
+            manualRotationDeg: 0,
+            dpi,
+            dpiWarning: false,
+            trimmedBlob: trimmed.trimmedBlob,
+            objectUrl: URL.createObjectURL(trimmed.trimmedBlob),
+            alphaMask: trimmed.alphaMask,
+            isVector: true,
+            cdrSource: entry.cdrSource,
+          });
         }
 
         if (processed.length > 0) {
@@ -758,7 +700,7 @@ export default function HomePage() {
         setProcessingMessage(null);
       }
     },
-    [trimFile, maybeAutoStraighten],
+    [trimFile],
   );
 
   const handleImportCorelSelection = useCallback(
@@ -850,28 +792,26 @@ export default function HomePage() {
             );
           }
 
-          processed.push(
-            await maybeAutoStraighten({
-              id: `item_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
-              fileName: pngFile.name,
-              fileSize: pngFile.size,
-              originalPx: trimmed.originalPx,
-              trimmedPx: trimmed.trimmedPx,
-              trimBox: trimmed.trimBox,
-              targetCm: { w: defaultW, h: defaultH },
-              qty: 1,
-              lockOrientation: false,
-              manualRotationDeg: 0,
-              dpi,
-              dpiWarning: vectorSvg ? false : dpi < LOW_DPI_THRESHOLD,
-              trimmedBlob: trimmed.trimmedBlob,
-              objectUrl: URL.createObjectURL(trimmed.trimmedBlob),
-              alphaMask: trimmed.alphaMask,
-              vectorSvg,
-              vectorViewBox,
-              isVector: Boolean(vectorSvg),
-            }),
-          );
+          processed.push({
+            id: `item_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+            fileName: pngFile.name,
+            fileSize: pngFile.size,
+            originalPx: trimmed.originalPx,
+            trimmedPx: trimmed.trimmedPx,
+            trimBox: trimmed.trimBox,
+            targetCm: { w: defaultW, h: defaultH },
+            qty: 1,
+            lockOrientation: false,
+            manualRotationDeg: 0,
+            dpi,
+            dpiWarning: vectorSvg ? false : dpi < LOW_DPI_THRESHOLD,
+            trimmedBlob: trimmed.trimmedBlob,
+            objectUrl: URL.createObjectURL(trimmed.trimmedBlob),
+            alphaMask: trimmed.alphaMask,
+            vectorSvg,
+            vectorViewBox,
+            isVector: Boolean(vectorSvg),
+          });
         }
 
         setItems((prev) => [...prev, ...processed]);
@@ -903,6 +843,7 @@ export default function HomePage() {
         return {
           ...item,
           targetCm: { w: safeW, h },
+          userResized: true,
           dpi,
           dpiWarning: dpi < LOW_DPI_THRESHOLD,
         };
@@ -927,6 +868,7 @@ export default function HomePage() {
         return {
           ...item,
           targetCm: { w: defaultW, h },
+          userResized: false,
           dpi,
           dpiWarning: dpi < LOW_DPI_THRESHOLD,
         };
@@ -1167,7 +1109,7 @@ export default function HomePage() {
               isVector: Boolean(sourceItem.vectorSvg || pdfSource),
               pdfSource,
             };
-            return maybeAutoStraighten(item);
+            return item;
           }),
         );
 
