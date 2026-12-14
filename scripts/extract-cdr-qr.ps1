@@ -167,7 +167,7 @@ public static class CorelQrHelper {
     }
 
     private static void CollectQrCandidates(Shape sh, int pageIdx, int topStaticId, string topName, int depth, List<Shape> outShapes) {
-        if (sh == null || depth > 2 || outShapes.Count >= 8) return;
+        if (sh == null || depth > 4 || outShapes.Count >= 16) return;
         double w = 0, h = 0;
         string shName = "";
         try {
@@ -177,10 +177,10 @@ public static class CorelQrHelper {
         try { shName = (sh.Name ?? "").ToLowerInvariant(); } catch { }
 
         bool nameHint = shName.Contains("qr") || shName.Contains("barcode") || shName.Contains("kode");
-        if (depth >= 1 && (nameHint || (w >= 0.4 && h >= 0.4 && w <= 5.5 && h <= 5.5))) {
+        if (depth >= 1 && (nameHint || (w >= 0.4 && h >= 0.4 && w <= 25.0 && h <= 25.0))) {
             double ratio = w / Math.Max(0.001, h);
             if (nameHint || (ratio >= 0.80 && ratio <= 1.25)) {
-                if (nameHint || sh.Type == cdrShapeType.cdrBitmapShape || sh.Type == cdrShapeType.cdrGroupShape) {
+                if (nameHint || sh.Type == cdrShapeType.cdrBitmapShape || sh.Type == cdrShapeType.cdrGroupShape || (sh.Type == cdrShapeType.cdrCurveShape && ratio >= 0.85 && ratio <= 1.18)) {
                     outShapes.Add(sh);
                     if (sh.Type == cdrShapeType.cdrBitmapShape) return;
                     if (sh.Type == cdrShapeType.cdrGroupShape) {
@@ -190,11 +190,11 @@ public static class CorelQrHelper {
             }
         }
 
-        if (depth < 2) {
+        if (depth < 4) {
             try {
                 if (sh.Type == cdrShapeType.cdrGroupShape && sh.Shapes != null) {
                     int c = sh.Shapes.Count;
-                    for (int i = 1; i <= c && outShapes.Count < 8; i++) {
+                    for (int i = 1; i <= c && outShapes.Count < 16; i++) {
                         CollectQrCandidates(sh.Shapes[i], pageIdx, topStaticId, topName, depth + 1, outShapes);
                     }
                 }
@@ -415,7 +415,7 @@ function Find-SubShapeIdispatch($parent, [int]$staticId, [int]$depth) {
 }
 
 function Collect-QrCandidatesIdispatch($sh, [int]$depth, $outList) {
-    if ($null -eq $sh -or $depth -gt 2 -or $outList.Count -ge 8) { return }
+    if ($null -eq $sh -or $depth -gt 4 -or $outList.Count -ge 16) { return }
     $w = 0.0; $h = 0.0; $shName = ""
     try {
         $w = [double]$sh.SizeWidth
@@ -427,10 +427,10 @@ function Collect-QrCandidatesIdispatch($sh, [int]$depth, $outList) {
     try { $shType = [int]$sh.Type } catch { }
 
     $nameHint = $shName.Contains("qr") -or $shName.Contains("barcode") -or $shName.Contains("kode")
-    if ($depth -ge 1 -and ($nameHint -or ($w -ge 0.4 -and $h -ge 0.4 -and $w -le 5.5 -and $h -le 5.5))) {
+    if ($depth -ge 1 -and ($nameHint -or ($w -ge 0.4 -and $h -ge 0.4 -and $w -le 25.0 -and $h -le 25.0))) {
         $ratio = $w / [math]::Max(0.001, $h)
         if ($nameHint -or ($ratio -ge 0.80 -and $ratio -le 1.25)) {
-            if ($nameHint -or $shType -eq 5 -or $shType -eq 7) {
+            if ($nameHint -or $shType -eq 5 -or $shType -eq 7 -or ($shType -eq 3 -and $ratio -ge 0.85 -and $ratio -le 1.18)) {
                 [void]$outList.Add($sh)
                 if ($shType -eq 5) { return }
                 if ($shType -eq 7) {
@@ -440,11 +440,11 @@ function Collect-QrCandidatesIdispatch($sh, [int]$depth, $outList) {
         }
     }
 
-    if ($depth -lt 2) {
+    if ($depth -lt 4) {
         try {
             if ($shType -eq 7 -and $null -ne $sh.Shapes) {
                 $c = [int]$sh.Shapes.Count
-                for ($i = 1; $i -le $c -and $outList.Count -lt 8; $i++) {
+                for ($i = 1; $i -le $c -and $outList.Count -lt 16; $i++) {
                     Collect-QrCandidatesIdispatch $sh.Shapes.Item($i) ($depth + 1) $outList
                 }
             }

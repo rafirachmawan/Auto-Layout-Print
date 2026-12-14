@@ -1,10 +1,10 @@
 import { computeAlphaMask, computeTrimBoundingBox } from "@/lib/autoTrim";
-import { packGangSheet } from "@/lib/maxrects";
-import { packGangSheetTrueShape } from "@/lib/trueShapePacker";
+import { packGangSheetMulti } from "@/lib/multiSheetPacker";
 import {
   AlphaMask,
   GangSheetConfig,
   PackableItem,
+  PackingResult,
   TrimBox,
 } from "@/types/gangsheet";
 
@@ -36,7 +36,7 @@ export type WorkerResponse =
       type: "PACK_RESULT";
       requestId: string;
       packingMode: GangSheetConfig["packingMode"];
-      result: ReturnType<typeof packGangSheet>;
+      result: PackingResult;
     }
   | {
       type: "ERROR";
@@ -49,10 +49,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 
   try {
     if (msg.type === "PACK") {
-      const result =
-        msg.config.packingMode === "shape" || msg.config.packingMode === "ultra"
-          ? packGangSheetTrueShape(msg.items, msg.config)
-          : packGangSheet(msg.items, msg.config);
+      const result = packGangSheetMulti(msg.items, msg.config);
       const response: WorkerResponse = {
         type: "PACK_RESULT",
         requestId: msg.requestId,

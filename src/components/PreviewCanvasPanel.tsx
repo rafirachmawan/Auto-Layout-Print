@@ -43,6 +43,11 @@ export function PreviewCanvasPanel({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const patternCacheRef = useRef<{
+    ctx: CanvasRenderingContext2D;
+    dark: boolean;
+    pattern: CanvasPattern | null;
+  } | null>(null);
   const [imagesVersion, setImagesVersion] = useState(0);
 
   // px per cm at zoom = 1
@@ -112,10 +117,14 @@ export function PreviewCanvasPanel({
     const height = container.clientHeight;
     if (width <= 0 || height <= 0) return;
 
-    canvas.width = Math.floor(width * dpr);
-    canvas.height = Math.floor(height * dpr);
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
+    const targetW = Math.floor(width * dpr);
+    const targetH = Math.floor(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+    }
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -157,6 +166,34 @@ export function PreviewCanvasPanel({
     const topMarginPx = config.topBottomMarginCm * pxPerCm;
     const tile = 10;
 
+    let checkerPattern: CanvasPattern | null = null;
+    const cachedPattern = patternCacheRef.current;
+    if (
+      cachedPattern &&
+      cachedPattern.ctx === ctx &&
+      cachedPattern.dark === darkSheetBg
+    ) {
+      checkerPattern = cachedPattern.pattern;
+    } else {
+      const pCanvas = document.createElement('canvas');
+      pCanvas.width = tile * 2;
+      pCanvas.height = tile * 2;
+      const pCtx = pCanvas.getContext('2d');
+      if (pCtx) {
+        pCtx.fillStyle = darkSheetBg ? '#1e293b' : '#ffffff';
+        pCtx.fillRect(0, 0, tile * 2, tile * 2);
+        pCtx.fillStyle = darkSheetBg ? '#334155' : '#f1f5f9';
+        pCtx.fillRect(tile, 0, tile, tile);
+        pCtx.fillRect(0, tile, tile, tile);
+        checkerPattern = ctx.createPattern(pCanvas, 'repeat');
+      }
+      patternCacheRef.current = {
+        ctx,
+        dark: darkSheetBg,
+        pattern: checkerPattern,
+      };
+    }
+
     for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
       const s = sheets[sIdx];
       const sOriginX = originX + sIdx * (sheetW + sheetGapPx);
@@ -173,31 +210,15 @@ export function PreviewCanvasPanel({
       ctx.rect(sOriginX, sOriginY, sheetW, sH);
       ctx.clip();
 
-      ctx.fillStyle = darkSheetBg ? '#1e293b' : '#ffffff';
-      ctx.fillRect(sOriginX, sOriginY, sheetW, sH);
-
-      ctx.fillStyle = darkSheetBg ? '#334155' : '#f1f5f9';
-      const startCol = Math.max(0, Math.floor((RULER_SIZE - sOriginX) / tile));
-      const endCol = Math.min(
-        Math.ceil(sheetW / tile),
-        Math.ceil((width - sOriginX) / tile)
-      );
-      const startRow = Math.max(0, Math.floor((RULER_SIZE - sOriginY) / tile));
-      const endRow = Math.min(
-        Math.ceil(sH / tile),
-        Math.ceil((height - sOriginY) / tile)
-      );
-      for (let r = startRow; r < endRow; r++) {
-        for (let c = startCol; c < endCol; c++) {
-          if ((r + c) % 2 === 1) {
-            ctx.fillRect(
-              sOriginX + c * tile,
-              sOriginY + r * tile,
-              tile,
-              tile
-            );
-          }
-        }
+      if (checkerPattern) {
+        ctx.save();
+        ctx.translate(sOriginX, sOriginY);
+        ctx.fillStyle = checkerPattern;
+        ctx.fillRect(0, 0, sheetW, sH);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = darkSheetBg ? '#1e293b' : '#ffffff';
+        ctx.fillRect(sOriginX, sOriginY, sheetW, sH);
       }
 
       // Printable margin boundaries

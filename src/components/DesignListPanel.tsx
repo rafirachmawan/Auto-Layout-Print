@@ -91,28 +91,28 @@ export function DesignListPanel({
       onUpdateConfig({
         rollPreset: '60',
         rollWidthCm: 60,
-        sideMarginCm: 1,
+        sideMarginCm: 0,
         maxSheetLengthCm: 250,
       });
     } else if (preset === '30') {
       onUpdateConfig({
         rollPreset: '30',
         rollWidthCm: 30,
-        sideMarginCm: 1,
+        sideMarginCm: 0,
         maxSheetLengthCm: 0,
       });
     } else if (preset === '110') {
       onUpdateConfig({
         rollPreset: '110',
         rollWidthCm: 110,
-        sideMarginCm: 1,
+        sideMarginCm: 0,
         maxSheetLengthCm: 0,
       });
     } else if (preset === '160') {
       onUpdateConfig({
         rollPreset: '160',
         rollWidthCm: 160,
-        sideMarginCm: 1,
+        sideMarginCm: 0,
         maxSheetLengthCm: 0,
       });
     } else {
@@ -705,10 +705,18 @@ export function DesignListPanel({
                 }
                 className="h-8 flex-1 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
               >
-                <option value="60">60 cm (area cetak 58 cm)</option>
-                <option value="30">30 cm (area cetak 28 cm)</option>
-                <option value="110">110 cm (area cetak 108 cm)</option>
-                <option value="160">160 cm (area cetak 158 cm)</option>
+                <option value="60">
+                  60 cm (area cetak {Math.max(0, Number((60 - 2 * config.sideMarginCm).toFixed(2)))} cm)
+                </option>
+                <option value="30">
+                  30 cm (area cetak {Math.max(0, Number((30 - 2 * config.sideMarginCm).toFixed(2)))} cm)
+                </option>
+                <option value="110">
+                  110 cm (area cetak {Math.max(0, Number((110 - 2 * config.sideMarginCm).toFixed(2)))} cm)
+                </option>
+                <option value="160">
+                  160 cm (area cetak {Math.max(0, Number((160 - 2 * config.sideMarginCm).toFixed(2)))} cm)
+                </option>
                 <option value="custom">Custom (cm)</option>
               </select>
               {config.rollPreset === 'custom' && (

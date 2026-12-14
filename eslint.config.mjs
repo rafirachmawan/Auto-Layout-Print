@@ -11,6 +11,8 @@ const eslintConfig = defineConfig([
     ".next/**",
     "out/**",
     "build/**",
+    "dist/**",
+    "Auto-Gang-Sheet-Portable/**",
     "next-env.d.ts",
   ]),
 ]);

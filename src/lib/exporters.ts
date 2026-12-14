@@ -37,22 +37,15 @@ export async function exportPdf1To1(
     throw new Error('Tidak ada desain yang tersusun untuk diekspor.');
   }
 
-  const pdfDoc = await PDFDocument.create();
   const pageWidthPt = config.rollWidthCm * CM_TO_PT;
   const sheets =
     result.sheets && result.sheets.length > 0
       ? result.sheets
       : [{ sheetIndex: 0, lengthCm: result.totalLengthCm, itemsCount: result.placedItems.length }];
 
-  // Embed each unique source PDF page ONCE (avoiding 27x file bloat when a multi-design PDF
+  // Embed each unique source PDF page ONCE per sheet (avoiding bloat when a multi-design PDF
   // is cropped into many pieces via Region Picker!) and each unique PNG once.
   const itemMap = new Map(items.map((item) => [item.id, item]));
-  const embeddedImages = new Map<string, PDFImage>();
-  const loadedSourcePdfs = new Map<Uint8Array, PDFDocument>();
-  const embeddedSourcePages = new Map<
-    string,
-    { embPage: PDFEmbeddedPage; srcW: number; srcH: number }
-  >();
   const pdfDocIdMap = new Map<Uint8Array, number>();
   let nextPdfDocId = 0;
 
@@ -64,40 +57,6 @@ export async function exportPdf1To1(
     }
     return `${docId}_${pageIndex}`;
   };
-
-  for (const placed of result.placedItems) {
-    const item = itemMap.get(placed.itemId);
-    if (!item) continue;
-
-    const isFineRotated = (item.manualRotationDeg ?? 0) % 90 !== 0;
-    if (item.pdfSource && !isFineRotated) {
-      const pageKey = getPdfPageKey(
-        item.pdfSource.pdfBytes,
-        item.pdfSource.pageIndex
-      );
-      if (embeddedSourcePages.has(pageKey)) continue;
-
-      let srcPdf = loadedSourcePdfs.get(item.pdfSource.pdfBytes);
-      if (!srcPdf) {
-        srcPdf = await PDFDocument.load(item.pdfSource.pdfBytes, {
-          ignoreEncryption: true,
-        });
-        loadedSourcePdfs.set(item.pdfSource.pdfBytes, srcPdf);
-      }
-      const srcPage = srcPdf.getPage(item.pdfSource.pageIndex);
-      const [embPage] = await pdfDoc.embedPages([srcPage]);
-      embeddedSourcePages.set(pageKey, {
-        embPage,
-        srcW: embPage.width,
-        srcH: embPage.height,
-      });
-    } else {
-      if (embeddedImages.has(placed.itemId)) continue;
-      const bytes = await item.trimmedBlob.arrayBuffer();
-      const pdfImg = await pdfDoc.embedPng(bytes);
-      embeddedImages.set(placed.itemId, pdfImg);
-    }
-  }
 
   const safeName = (config.clientName.trim() || 'gangsheet')
     .replace(/[^a-zA-Z0-9_-]+/g, '_')
@@ -295,10 +254,6 @@ export async function exportPdf1To1(
       await new Promise((r) => setTimeout(r, 350));
     }
   }
-  void pdfDoc;
-  void embeddedImages;
-  void loadedSourcePdfs;
-  void embeddedSourcePages;
 }
 
 export const MAX_CLIENT_PNG_LENGTH_CM = 200;

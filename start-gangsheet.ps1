@@ -55,6 +55,62 @@ $standaloneServer = Join-Path $PSScriptRoot "server.js"
 $nextBin = Join-Path $PSScriptRoot "node_modules\next\dist\bin\next"
 $buildId = Join-Path $PSScriptRoot ".next\BUILD_ID"
 
+function Ensure-AppShortcuts {
+    if (-not (Test-Path $standaloneServer)) { return }
+    try {
+        $psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+        if (-not (Test-Path $psExe)) { $psExe = "powershell.exe" }
+        $scriptFile = Join-Path $PSScriptRoot "start-gangsheet.ps1"
+        $iconFile = Join-Path $PSScriptRoot "app.ico"
+        $iconLoc = if (Test-Path $iconFile) { "$iconFile,0" } else { "$psExe,0" }
+        $argsStr = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$scriptFile`""
+
+        $targets = @()
+        $desktopDir = [Environment]::GetFolderPath("Desktop")
+        if ($desktopDir) {
+            $targets += (Join-Path $desktopDir "Auto Gang Sheet Builder.lnk")
+        }
+        $programsDir = [Environment]::GetFolderPath("Programs")
+        if ($programsDir) {
+            $targets += (Join-Path $programsDir "Auto Gang Sheet Builder.lnk")
+        }
+
+        if ($targets.Count -eq 0) { return }
+        $wsh = New-Object -ComObject WScript.Shell
+        foreach ($lnkPath in $targets) {
+            $parentDir = Split-Path -Parent $lnkPath
+            if (-not (Test-Path $parentDir)) {
+                $null = New-Item -ItemType Directory -Path $parentDir -Force
+            }
+            $needsUpdate = $true
+            if (Test-Path $lnkPath) {
+                try {
+                    $existing = $wsh.CreateShortcut($lnkPath)
+                    if ($existing.TargetPath -eq $psExe -and $existing.Arguments -eq $argsStr -and $existing.WorkingDirectory -eq $PSScriptRoot -and $existing.IconLocation -eq $iconLoc) {
+                        $needsUpdate = $false
+                    }
+                } catch {
+                    $needsUpdate = $true
+                }
+            }
+            if ($needsUpdate) {
+                $sc = $wsh.CreateShortcut($lnkPath)
+                $sc.TargetPath = $psExe
+                $sc.Arguments = $argsStr
+                $sc.WorkingDirectory = $PSScriptRoot
+                $sc.Description = "Auto Gang Sheet Builder"
+                $sc.WindowStyle = 7
+                $sc.IconLocation = $iconLoc
+                $sc.Save()
+            }
+        }
+    } catch {
+        # Ignore shortcut errors so app launch is never blocked
+    }
+}
+
+Ensure-AppShortcuts
+
 $serverArgs = $null
 if (Test-Path $standaloneServer) {
     $serverArgs = "`"$standaloneServer`""

@@ -10,6 +10,9 @@ const allowedDevOrigins = (
 const nextConfig: NextConfig = {
   /* config options here */
   output: 'standalone',
+  outputFileTracingExcludes: {
+    '*': ['./Auto-Gang-Sheet-Portable/**', './out/**', './dist/**'],
+  },
   images: {
     unoptimized: true,
   },

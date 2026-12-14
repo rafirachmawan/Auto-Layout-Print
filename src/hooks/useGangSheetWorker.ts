@@ -134,7 +134,7 @@ export function useGangSheetWorker() {
       // Fallback if an outdated HMR worker ignored packingMode or multi-sheet splitting
       const isStaleWorker =
         res.result.sheets === undefined ||
-        (config.packingMode === 'shape' && res.packingMode !== 'shape') ||
+        res.packingMode !== config.packingMode ||
         (config.maxSheetLengthCm > 0 &&
           res.result.totalLengthCm > config.maxSheetLengthCm + 1e-3 &&
           res.result.sheets.length <= 1);
