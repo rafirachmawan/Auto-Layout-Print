@@ -39,9 +39,10 @@ export async function exportPdf1To1(
 
   const pdfDoc = await PDFDocument.create();
   const pageWidthPt = config.rollWidthCm * CM_TO_PT;
-  const pageHeightPt = result.totalLengthCm * CM_TO_PT;
-
-  const page = pdfDoc.addPage([pageWidthPt, pageHeightPt]);
+  const sheets =
+    result.sheets && result.sheets.length > 0
+      ? result.sheets
+      : [{ sheetIndex: 0, lengthCm: result.totalLengthCm, itemsCount: result.placedItems.length }];
 
   // Embed each unique source PDF page ONCE (avoiding 27x file bloat when a multi-design PDF
   // is cropped into many pieces via Region Picker!) and each unique PNG once.
@@ -98,149 +99,206 @@ export async function exportPdf1To1(
     }
   }
 
-  if (config.mirrorExport) {
-    page.pushOperators(
-      pushGraphicsState(),
-      concatTransformationMatrix(-1, 0, 0, 1, pageWidthPt, 0)
-    );
-  }
-
-  for (const placed of result.placedItems) {
-    const item = itemMap.get(placed.itemId);
-    if (!item) continue;
-
-    const xPt = placed.xCm * CM_TO_PT;
-    const wPt = placed.wCm * CM_TO_PT;
-    const hPt = placed.hCm * CM_TO_PT;
-    const topPt = pageHeightPt - placed.yCm * CM_TO_PT;
-    const bottomPt = topPt - hPt;
-    const rot = placed.rotationDeg ?? (placed.rotated ? 90 : 0);
-
-    const isFineRotated = (item.manualRotationDeg ?? 0) % 90 !== 0;
-    if (item.pdfSource && !isFineRotated) {
-      const pageKey = getPdfPageKey(
-        item.pdfSource.pdfBytes,
-        item.pdfSource.pageIndex
-      );
-      const entry = embeddedSourcePages.get(pageKey);
-      if (!entry) continue;
-
-      const { embPage, srcW, srcH } = entry;
-      const cb = item.pdfSource.cropBoxPt;
-      const cbW = Math.max(0.5, cb.right - cb.left);
-      const cbH = Math.max(0.5, cb.top - cb.bottom);
-
-      // Clip to exact destination rectangle and draw the deduplicated CMYK Form XObject
-      page.pushOperators(
-        pushGraphicsState(),
-        moveTo(xPt, bottomPt),
-        lineTo(xPt + wPt, bottomPt),
-        lineTo(xPt + wPt, topPt),
-        lineTo(xPt, topPt),
-        closePath(),
-        clip(),
-        endPath()
-      );
-
-      if (rot === 90) {
-        const sx = hPt / cbW;
-        const sy = wPt / cbH;
-        page.drawPage(embPage, {
-          x: xPt - cb.bottom * sy,
-          y: topPt + cb.left * sx,
-          width: srcW * sx,
-          height: srcH * sy,
-          rotate: degrees(-90),
-        });
-      } else if (rot === 180) {
-        const sx = wPt / cbW;
-        const sy = hPt / cbH;
-        page.drawPage(embPage, {
-          x: xPt + wPt + cb.left * sx,
-          y: topPt + cb.bottom * sy,
-          width: srcW * sx,
-          height: srcH * sy,
-          rotate: degrees(180),
-        });
-      } else if (rot === 270) {
-        const sx = hPt / cbW;
-        const sy = wPt / cbH;
-        page.drawPage(embPage, {
-          x: xPt + wPt + cb.bottom * sy,
-          y: bottomPt - cb.left * sx,
-          width: srcW * sx,
-          height: srcH * sy,
-          rotate: degrees(90),
-        });
-      } else {
-        const sx = wPt / cbW;
-        const sy = hPt / cbH;
-        page.drawPage(embPage, {
-          x: xPt - cb.left * sx,
-          y: bottomPt - cb.bottom * sy,
-          width: srcW * sx,
-          height: srcH * sy,
-        });
-      }
-
-      page.pushOperators(popGraphicsState());
-    } else {
-      const pdfImg = embeddedImages.get(placed.itemId);
-      if (!pdfImg) continue;
-
-      const drawOpts =
-        rot === 90
-          ? { x: xPt, y: topPt, width: hPt, height: wPt, rotate: degrees(-90) }
-          : rot === 180
-            ? {
-                x: xPt + wPt,
-                y: topPt,
-                width: wPt,
-                height: hPt,
-                rotate: degrees(180),
-              }
-            : rot === 270
-              ? {
-                  x: xPt + wPt,
-                  y: bottomPt,
-                  width: hPt,
-                  height: wPt,
-                  rotate: degrees(90),
-                }
-              : { x: xPt, y: bottomPt, width: wPt, height: hPt };
-
-      page.drawImage(pdfImg, drawOpts);
-    }
-
-    if (config.showCutMarks) {
-      page.drawRectangle({
-        x: xPt,
-        y: topPt - hPt,
-        width: wPt,
-        height: hPt,
-        borderColor: rgb(0.35, 0.35, 0.35),
-        borderWidth: 0.5,
-        borderDashArray: [3, 3],
-      });
-    }
-  }
-
-  if (config.mirrorExport) {
-    page.pushOperators(popGraphicsState());
-  }
-
-  // Disable PDF 1.5 compressed object streams so CorelDRAW, Illustrator, and RIP software
-  // always parse the classic xref table cleanly without corruption!
-  const pdfBytes = await pdfDoc.save({ useObjectStreams: false });
-  const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
   const safeName = (config.clientName.trim() || 'gangsheet')
     .replace(/[^a-zA-Z0-9_-]+/g, '_')
     .toLowerCase();
   const mirrorTag = config.mirrorExport ? '_mirror' : '';
-  triggerDownload(
-    blob,
-    `${safeName}_${config.rollWidthCm}x${Math.ceil(result.totalLengthCm)}cm_1to1${mirrorTag}.pdf`
-  );
+
+  for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
+    const sheet = sheets[sIdx];
+    const sheetDoc = await PDFDocument.create();
+    const pageHeightPt = sheet.lengthCm * CM_TO_PT;
+    const page = sheetDoc.addPage([pageWidthPt, pageHeightPt]);
+    const sheetPlaced = result.placedItems.filter(
+      (p) => (p.sheetIndex ?? 0) === sheet.sheetIndex
+    );
+
+    const sheetImages = new Map<string, PDFImage>();
+    const sheetLoadedPdfs = new Map<Uint8Array, PDFDocument>();
+    const sheetEmbPages = new Map<
+      string,
+      { embPage: PDFEmbeddedPage; srcW: number; srcH: number }
+    >();
+
+    for (const placed of sheetPlaced) {
+      const item = itemMap.get(placed.itemId);
+      if (!item) continue;
+
+      const isFineRotated = (item.manualRotationDeg ?? 0) % 90 !== 0;
+      if (item.pdfSource && !isFineRotated) {
+        const pageKey = getPdfPageKey(
+          item.pdfSource.pdfBytes,
+          item.pdfSource.pageIndex
+        );
+        if (sheetEmbPages.has(pageKey)) continue;
+
+        let srcPdf = sheetLoadedPdfs.get(item.pdfSource.pdfBytes);
+        if (!srcPdf) {
+          srcPdf = await PDFDocument.load(item.pdfSource.pdfBytes, {
+            ignoreEncryption: true,
+          });
+          sheetLoadedPdfs.set(item.pdfSource.pdfBytes, srcPdf);
+        }
+        const srcPage = srcPdf.getPage(item.pdfSource.pageIndex);
+        const [embPage] = await sheetDoc.embedPages([srcPage]);
+        sheetEmbPages.set(pageKey, {
+          embPage,
+          srcW: embPage.width,
+          srcH: embPage.height,
+        });
+      } else {
+        if (sheetImages.has(placed.itemId)) continue;
+        const bytes = await item.trimmedBlob.arrayBuffer();
+        const pdfImg = await sheetDoc.embedPng(bytes);
+        sheetImages.set(placed.itemId, pdfImg);
+      }
+    }
+
+    if (config.mirrorExport) {
+      page.pushOperators(
+        pushGraphicsState(),
+        concatTransformationMatrix(-1, 0, 0, 1, pageWidthPt, 0)
+      );
+    }
+
+    for (const placed of sheetPlaced) {
+      const item = itemMap.get(placed.itemId);
+      if (!item) continue;
+
+      const xPt = placed.xCm * CM_TO_PT;
+      const wPt = placed.wCm * CM_TO_PT;
+      const hPt = placed.hCm * CM_TO_PT;
+      const topPt = pageHeightPt - placed.yCm * CM_TO_PT;
+      const bottomPt = topPt - hPt;
+      const rot = placed.rotationDeg ?? (placed.rotated ? 90 : 0);
+
+      const isFineRotated = (item.manualRotationDeg ?? 0) % 90 !== 0;
+      if (item.pdfSource && !isFineRotated) {
+        const pageKey = getPdfPageKey(
+          item.pdfSource.pdfBytes,
+          item.pdfSource.pageIndex
+        );
+        const entry = sheetEmbPages.get(pageKey);
+        if (!entry) continue;
+
+        const { embPage, srcW, srcH } = entry;
+        const cb = item.pdfSource.cropBoxPt;
+        const cbW = Math.max(0.5, cb.right - cb.left);
+        const cbH = Math.max(0.5, cb.top - cb.bottom);
+
+        page.pushOperators(
+          pushGraphicsState(),
+          moveTo(xPt, bottomPt),
+          lineTo(xPt + wPt, bottomPt),
+          lineTo(xPt + wPt, topPt),
+          lineTo(xPt, topPt),
+          closePath(),
+          clip(),
+          endPath()
+        );
+
+        if (rot === 90) {
+          const sx = hPt / cbW;
+          const sy = wPt / cbH;
+          page.drawPage(embPage, {
+            x: xPt - cb.bottom * sy,
+            y: topPt + cb.left * sx,
+            width: srcW * sx,
+            height: srcH * sy,
+            rotate: degrees(-90),
+          });
+        } else if (rot === 180) {
+          const sx = wPt / cbW;
+          const sy = hPt / cbH;
+          page.drawPage(embPage, {
+            x: xPt + wPt + cb.left * sx,
+            y: topPt + cb.bottom * sy,
+            width: srcW * sx,
+            height: srcH * sy,
+            rotate: degrees(180),
+          });
+        } else if (rot === 270) {
+          const sx = hPt / cbW;
+          const sy = wPt / cbH;
+          page.drawPage(embPage, {
+            x: xPt + wPt + cb.bottom * sy,
+            y: bottomPt - cb.left * sx,
+            width: srcW * sx,
+            height: srcH * sy,
+            rotate: degrees(90),
+          });
+        } else {
+          const sx = wPt / cbW;
+          const sy = hPt / cbH;
+          page.drawPage(embPage, {
+            x: xPt - cb.left * sx,
+            y: bottomPt - cb.bottom * sy,
+            width: srcW * sx,
+            height: srcH * sy,
+          });
+        }
+
+        page.pushOperators(popGraphicsState());
+      } else {
+        const pdfImg = sheetImages.get(placed.itemId);
+        if (!pdfImg) continue;
+
+        const drawOpts =
+          rot === 90
+            ? { x: xPt, y: topPt, width: hPt, height: wPt, rotate: degrees(-90) }
+            : rot === 180
+              ? {
+                  x: xPt + wPt,
+                  y: topPt,
+                  width: wPt,
+                  height: hPt,
+                  rotate: degrees(180),
+                }
+              : rot === 270
+                ? {
+                    x: xPt + wPt,
+                    y: bottomPt,
+                    width: hPt,
+                    height: wPt,
+                    rotate: degrees(90),
+                  }
+                : { x: xPt, y: bottomPt, width: wPt, height: hPt };
+
+        page.drawImage(pdfImg, drawOpts);
+      }
+
+      if (config.showCutMarks) {
+        page.drawRectangle({
+          x: xPt,
+          y: topPt - hPt,
+          width: wPt,
+          height: hPt,
+          borderColor: rgb(0.35, 0.35, 0.35),
+          borderWidth: 0.5,
+          borderDashArray: [3, 3],
+        });
+      }
+    }
+
+    if (config.mirrorExport) {
+      page.pushOperators(popGraphicsState());
+    }
+
+    const pdfBytes = await sheetDoc.save({ useObjectStreams: false });
+    const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
+    const partTag = sheets.length > 1 ? `_part${sIdx + 1}` : '';
+    triggerDownload(
+      blob,
+      `${safeName}${partTag}_${config.rollWidthCm}x${Math.ceil(sheet.lengthCm)}cm_1to1${mirrorTag}.pdf`
+    );
+    if (sIdx < sheets.length - 1) {
+      await new Promise((r) => setTimeout(r, 350));
+    }
+  }
+  void pdfDoc;
+  void embeddedImages;
+  void loadedSourcePdfs;
+  void embeddedSourcePages;
 }
 
 export const MAX_CLIENT_PNG_LENGTH_CM = 200;
@@ -523,63 +581,117 @@ export async function exportCdrNativeCmyk(
     .replace(/[^a-zA-Z0-9_-]+/g, '_')
     .toLowerCase();
   const mirrorTag = config.mirrorExport ? '_mirror' : '';
-  const fileName = `${safeName}_${config.rollWidthCm}x${Math.ceil(result.totalLengthCm)}cm_cmyk_1to1${mirrorTag}.cdr`;
 
-  const formData = new FormData();
-  const attachedPngIds = new Set<string>();
+  const sheets =
+    result.sheets && result.sheets.length > 0
+      ? result.sheets
+      : [
+          {
+            sheetIndex: 0,
+            lengthCm: result.totalLengthCm,
+            itemsCount: result.placedItems.length,
+          },
+        ];
 
-  const placements = result.placedItems.map((placed) => {
-    const item = itemMap.get(placed.itemId);
-    const isFineRotated = item && (item.manualRotationDeg ?? 0) % 90 !== 0;
+  for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
+    const sheet = sheets[sIdx];
+    const partTag = sheets.length > 1 ? `_part${sIdx + 1}` : '';
+    const fileName = `${safeName}${partTag}_${config.rollWidthCm}x${Math.ceil(sheet.lengthCm)}cm_cmyk_1to1${mirrorTag}.cdr`;
 
-    // If item came from a .cdr and wasn't raster-rotated by a non-90° angle, use native CMYK CDR object!
-    const useNativeCdr = Boolean(item?.cdrSource && !isFineRotated);
+    const sheetPlaced = result.placedItems.filter(
+      (p) => (p.sheetIndex ?? 0) === sheet.sheetIndex
+    );
+    if (sheetPlaced.length === 0) continue;
 
-    if (!useNativeCdr && item && !attachedPngIds.has(item.id)) {
-      attachedPngIds.add(item.id);
-      formData.append(`png_${item.id}`, item.trimmedBlob, `${item.id}.png`);
-    }
+    const formData = new FormData();
+    const attachedPngIds = new Set<string>();
 
-    const rot = placed.rotationDeg ?? (placed.rotated ? 90 : 0);
-    return {
-      itemId: placed.itemId,
-      xCm: placed.xCm,
-      yCm: placed.yCm,
-      wCm: placed.wCm,
-      hCm: placed.hCm,
-      rotationDeg: rot,
-      cdrSource: useNativeCdr ? item?.cdrSource : undefined,
-    };
-  });
+    const placements = sheetPlaced.map((placed) => {
+      const item = itemMap.get(placed.itemId);
+      const isFineRotated = Boolean(
+        item && (item.manualRotationDeg ?? 0) % 90 !== 0
+      );
 
-  formData.append(
-    'manifest',
-    JSON.stringify({
-      rollWidthCm: config.rollWidthCm,
-      totalLengthCm: result.totalLengthCm,
-      showCutMarks: config.showCutMarks,
-      mirrorExport: config.mirrorExport,
-      fileName,
-      placements,
-    })
-  );
+      // Always use native CMYK CDR vector object when cdrSource is present (including fine/auto-straighten angles)
+      const useNativeCdr = Boolean(item?.cdrSource);
 
-  const res = await fetch('/api/export-cdr', {
-    method: 'POST',
-    body: formData,
-  });
+      if (!useNativeCdr && item && !attachedPngIds.has(item.id)) {
+        attachedPngIds.add(item.id);
+        formData.append(`png_${item.id}`, item.trimmedBlob, `${item.id}.png`);
+      }
 
-  if (!res.ok) {
-    let errMsg = 'Gagal mengekspor file CDR CMYK.';
+      const basePackerRot = placed.rotationDeg ?? (placed.rotated ? 90 : 0);
+      const rot =
+        useNativeCdr && isFineRotated
+          ? ((item?.manualRotationDeg ?? 0) + basePackerRot) % 360
+          : basePackerRot;
+      return {
+        itemId: placed.itemId,
+        xCm: placed.xCm,
+        yCm: placed.yCm,
+        wCm: placed.wCm,
+        hCm: placed.hCm,
+        rotationDeg: rot,
+        cdrSource: useNativeCdr ? item?.cdrSource : undefined,
+      };
+    });
+
+    formData.append(
+      'manifest',
+      JSON.stringify({
+        rollWidthCm: config.rollWidthCm,
+        totalLengthCm: sheet.lengthCm,
+        showCutMarks: config.showCutMarks,
+        mirrorExport: config.mirrorExport,
+        fileName,
+        placements,
+      })
+    );
+
+    let res: Response;
     try {
-      const data = (await res.json()) as { error?: string };
-      if (data.error) errMsg = data.error;
+      res = await fetch('/api/export-cdr', {
+        method: 'POST',
+        body: formData,
+      });
     } catch {
-      // ignore non-JSON error
+      throw new Error(
+        `Koneksi ke server terputus saat menyusun CDR${sheets.length > 1 ? ` Part ${sIdx + 1}` : ''}. Pastikan server Next.js berjalan.`
+      );
     }
-    throw new Error(errMsg);
-  }
 
-  const blob = await res.blob();
-  triggerDownload(blob, fileName);
+    if (!res.ok) {
+      let errMsg = `Gagal mengekspor file CDR CMYK${sheets.length > 1 ? ` Part ${sIdx + 1}` : ''}.`;
+      try {
+        const data = (await res.json()) as { error?: string };
+        if (data.error) errMsg = data.error;
+      } catch {
+        // ignore non-JSON error
+      }
+      throw new Error(errMsg);
+    }
+
+    const data = (await res.json()) as {
+      ok?: boolean;
+      downloadUrl?: string;
+      fileName?: string;
+      error?: string;
+    };
+    if (!data.ok || !data.downloadUrl) {
+      throw new Error(
+        data.error ||
+          `Server gagal menyiapkan file CDR${sheets.length > 1 ? ` Part ${sIdx + 1}` : ''}.`
+      );
+    }
+
+    const a = document.createElement('a');
+    a.href = data.downloadUrl;
+    a.download = data.fileName || fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    if (sIdx < sheets.length - 1) {
+      await new Promise((r) => setTimeout(r, 450));
+    }
+  }
 }

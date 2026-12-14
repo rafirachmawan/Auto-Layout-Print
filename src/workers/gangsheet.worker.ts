@@ -1,22 +1,22 @@
-import { computeAlphaMask, computeTrimBoundingBox } from '@/lib/autoTrim';
-import { packGangSheet } from '@/lib/maxrects';
-import { packGangSheetTrueShape } from '@/lib/trueShapePacker';
+import { computeAlphaMask, computeTrimBoundingBox } from "@/lib/autoTrim";
+import { packGangSheet } from "@/lib/maxrects";
+import { packGangSheetTrueShape } from "@/lib/trueShapePacker";
 import {
   AlphaMask,
   GangSheetConfig,
   PackableItem,
   TrimBox,
-} from '@/types/gangsheet';
+} from "@/types/gangsheet";
 
 export type WorkerRequest =
   | {
-      type: 'AUTO_TRIM';
+      type: "AUTO_TRIM";
       requestId: string;
       file: File;
       alphaThreshold?: number;
     }
   | {
-      type: 'PACK';
+      type: "PACK";
       requestId: string;
       items: PackableItem[];
       config: GangSheetConfig;
@@ -24,7 +24,7 @@ export type WorkerRequest =
 
 export type WorkerResponse =
   | {
-      type: 'AUTO_TRIM_RESULT';
+      type: "AUTO_TRIM_RESULT";
       requestId: string;
       originalPx: { w: number; h: number };
       trimmedPx: { w: number; h: number };
@@ -33,13 +33,13 @@ export type WorkerResponse =
       alphaMask: AlphaMask;
     }
   | {
-      type: 'PACK_RESULT';
+      type: "PACK_RESULT";
       requestId: string;
-      packingMode: GangSheetConfig['packingMode'];
+      packingMode: GangSheetConfig["packingMode"];
       result: ReturnType<typeof packGangSheet>;
     }
   | {
-      type: 'ERROR';
+      type: "ERROR";
       requestId: string;
       message: string;
     };
@@ -48,14 +48,13 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   const msg = event.data;
 
   try {
-    if (msg.type === 'PACK') {
+    if (msg.type === "PACK") {
       const result =
-        msg.config.packingMode === 'shape' ||
-        msg.config.packingMode === 'ultra'
+        msg.config.packingMode === "shape" || msg.config.packingMode === "ultra"
           ? packGangSheetTrueShape(msg.items, msg.config)
           : packGangSheet(msg.items, msg.config);
       const response: WorkerResponse = {
-        type: 'PACK_RESULT',
+        type: "PACK_RESULT",
         requestId: msg.requestId,
         packingMode: msg.config.packingMode,
         result,
@@ -64,9 +63,9 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       return;
     }
 
-    if (msg.type === 'AUTO_TRIM') {
-      if (typeof OffscreenCanvas === 'undefined') {
-        throw new Error('OFFSCREEN_CANVAS_UNSUPPORTED');
+    if (msg.type === "AUTO_TRIM") {
+      if (typeof OffscreenCanvas === "undefined") {
+        throw new Error("OFFSCREEN_CANVAS_UNSUPPORTED");
       }
 
       const bitmap = await createImageBitmap(msg.file);
@@ -74,10 +73,10 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       const origH = bitmap.height;
 
       const canvas = new OffscreenCanvas(origW, origH);
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
       if (!ctx) {
         bitmap.close();
-        throw new Error('Gagal membuat OffscreenCanvas 2D context.');
+        throw new Error("Gagal membuat OffscreenCanvas 2D context.");
       }
 
       ctx.drawImage(bitmap, 0, 0);
@@ -88,7 +87,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         imageData.data,
         origW,
         origH,
-        msg.alphaThreshold ?? 10
+        msg.alphaThreshold ?? 10,
       );
 
       const trimBox: TrimBox = box ?? {
@@ -104,13 +103,13 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         imageData.data,
         origW,
         trimBox,
-        Math.max(24, msg.alphaThreshold ?? 10)
+        Math.max(24, msg.alphaThreshold ?? 10),
       );
 
       const outCanvas = new OffscreenCanvas(trimmedW, trimmedH);
-      const outCtx = outCanvas.getContext('2d');
+      const outCtx = outCanvas.getContext("2d");
       if (!outCtx) {
-        throw new Error('Gagal membuat output OffscreenCanvas.');
+        throw new Error("Gagal membuat output OffscreenCanvas.");
       }
 
       outCtx.drawImage(
@@ -122,10 +121,10 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         0,
         0,
         trimmedW,
-        trimmedH
+        trimmedH,
       );
 
-      const trimmedBlob = await outCanvas.convertToBlob({ type: 'image/png' });
+      const trimmedBlob = await outCanvas.convertToBlob({ type: "image/png" });
 
       // Release large OffscreenCanvas backing stores immediately to prevent OOM on multi-file batches
       canvas.width = 0;
@@ -134,7 +133,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       outCanvas.height = 0;
 
       const response: WorkerResponse = {
-        type: 'AUTO_TRIM_RESULT',
+        type: "AUTO_TRIM_RESULT",
         requestId: msg.requestId,
         originalPx: { w: origW, h: origH },
         trimmedPx: { w: trimmedW, h: trimmedH },
@@ -146,9 +145,9 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     }
   } catch (err) {
     const response: WorkerResponse = {
-      type: 'ERROR',
+      type: "ERROR",
       requestId: msg.requestId,
-      message: err instanceof Error ? err.message : 'Worker error',
+      message: err instanceof Error ? err.message : "Worker error",
     };
     self.postMessage(response);
   }

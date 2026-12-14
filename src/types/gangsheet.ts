@@ -68,6 +68,8 @@ export interface CdrSourceRef {
   pageIndex: number;
   /** CorelDRAW Shape.StaticID (0 = whole page) */
   shapeStaticId: number;
+  /** Optional sub-shape StaticID (e.g. tracking QR code) to delete on final CDR export */
+  removeSubStaticId?: number;
 }
 
 export interface DesignItem {
@@ -107,6 +109,7 @@ export interface DesignItem {
 export interface GangSheetConfig {
   rollPreset: RollPreset;
   rollWidthCm: number;
+  maxSheetLengthCm: number;
   sideMarginCm: number;
   topBottomMarginCm: number;
   gapCm: number;
@@ -134,6 +137,7 @@ export interface PlacedItem {
   instanceId: string;
   itemId: string;
   fileName: string;
+  sheetIndex?: number;
   xCm: number;
   yCm: number;
   wCm: number;
@@ -142,8 +146,15 @@ export interface PlacedItem {
   rotationDeg: RotationDeg;
 }
 
+export interface SheetSummary {
+  sheetIndex: number;
+  lengthCm: number;
+  itemsCount: number;
+}
+
 export interface PackingResult {
   placedItems: PlacedItem[];
+  sheets?: SheetSummary[];
   unplacedItemIds: string[];
   totalItemsPlaced: number;
   totalLengthCm: number;

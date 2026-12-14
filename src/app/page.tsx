@@ -1,30 +1,37 @@
-'use client';
+"use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Layers } from 'lucide-react';
-import { DesignListPanel } from '@/components/DesignListPanel';
-import { PreviewCanvasPanel } from '@/components/PreviewCanvasPanel';
-import { RegionPickerModal } from '@/components/RegionPickerModal';
-import { useGangSheetWorker } from '@/hooks/useGangSheetWorker';
-import { readPngEmbeddedDpi, rotatePngBlobByAngle } from '@/lib/autoTrim';
-import { exportCdrNativeCmyk, exportPdf1To1 } from '@/lib/exporters';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Layers } from "lucide-react";
+import { DesignListPanel } from "@/components/DesignListPanel";
+import { PreviewCanvasPanel } from "@/components/PreviewCanvasPanel";
+import { RegionPickerModal } from "@/components/RegionPickerModal";
+import { useGangSheetWorker } from "@/hooks/useGangSheetWorker";
+import { findOptimalStraightenAngle } from "@/lib/autoStraighten";
+import { readPngEmbeddedDpi, rotatePngBlobByAngle } from "@/lib/autoTrim";
+import { exportCdrNativeCmyk, exportPdf1To1 } from "@/lib/exporters";
 import {
   computeCroppedPdfBoxPt,
   computePdfCropBoxPt,
   renderPdfToPageEntries,
-} from '@/lib/pdfVector';
+} from "@/lib/pdfVector";
 import {
   computeCroppedViewBox,
   cropRegionToPngFile,
   ImageRegion,
-} from '@/lib/regionDetector';
+} from "@/lib/regionDetector";
 import {
   computeTrimmedViewBox,
   extractSvgGroupRegions,
   measureSvgContentMeta,
   NormalizedGroupRegion,
   rasterizeSvgToPng,
-} from '@/lib/svgVector';
+} from "@/lib/svgVector";
 import {
   calculateDpi,
   calculateHeightFromWidth,
@@ -32,7 +39,7 @@ import {
   LOW_DPI_THRESHOLD,
   MAX_FILE_SIZE_BYTES,
   pxToCmAtDpi,
-} from '@/lib/units';
+} from "@/lib/units";
 import {
   CdrSourceRef,
   DesignItem,
@@ -42,25 +49,27 @@ import {
   PdfSourceRef,
   PresetRegion,
   RotationDeg,
-} from '@/types/gangsheet';
+} from "@/types/gangsheet";
 
 const INITIAL_CONFIG: GangSheetConfig = {
-  rollPreset: '60',
+  rollPreset: "60",
   rollWidthCm: 60,
+  maxSheetLengthCm: 250,
   sideMarginCm: 1,
   topBottomMarginCm: 1,
   gapCm: 0.5,
-  packingMode: 'ultra',
+  packingMode: "ultra",
   allowRotation: true,
   showCutMarks: false,
   mirrorExport: false,
   pricePerMeter: 0,
-  clientName: '',
-  clientWhatsapp: '',
+  clientName: "",
+  clientWhatsapp: "",
 };
 
 const EMPTY_RESULT: PackingResult = {
   placedItems: [],
+  sheets: [],
   unplacedItemIds: [],
   totalItemsPlaced: 0,
   totalLengthCm: 0,
@@ -78,14 +87,16 @@ export default function HomePage() {
   const [result, setResult] = useState<PackingResult>(EMPTY_RESULT);
 
   const [isProcessingFiles, setIsProcessingFiles] = useState(false);
-  const [processingMessage, setProcessingMessage] = useState<string | null>(null);
-  const [settledPackKey, setSettledPackKey] = useState<string>('');
+  const [processingMessage, setProcessingMessage] = useState<string | null>(
+    null,
+  );
+  const [settledPackKey, setSettledPackKey] = useState<string>("");
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isExportingCdr, setIsExportingCdr] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [regionPickerItem, setRegionPickerItem] = useState<DesignItem | null>(
-    null
+    null,
   );
 
   const itemsRef = useRef<DesignItem[]>(items);
@@ -104,7 +115,7 @@ export default function HomePage() {
   const itemsWithValidation = useMemo(() => {
     const printableW = Math.max(
       0,
-      Number((config.rollWidthCm - 2 * config.sideMarginCm).toFixed(2))
+      Number((config.rollWidthCm - 2 * config.sideMarginCm).toFixed(2)),
     );
 
     return items.map((item) => {
@@ -124,7 +135,7 @@ export default function HomePage() {
 
       let exceedsWidthError: string | undefined;
       if (printableW <= 0) {
-        exceedsWidthError = 'Lebar area cetak efektif harus > 0 cm';
+        exceedsWidthError = "Lebar area cetak efektif harus > 0 cm";
       } else if (!fitsNormal && !fitsRotated) {
         exceedsWidthError = `Desain ${item.fileName} melebihi lebar area cetak ${printableW} cm`;
       }
@@ -149,6 +160,7 @@ export default function HomePage() {
           i.manualRotationDeg,
         ]),
         rollWidthCm: config.rollWidthCm,
+        maxSheetLengthCm: config.maxSheetLengthCm,
         sideMarginCm: config.sideMarginCm,
         topBottomMarginCm: config.topBottomMarginCm,
         gapCm: config.gapCm,
@@ -156,49 +168,113 @@ export default function HomePage() {
         allowRotation: config.allowRotation,
         pricePerMeter: config.pricePerMeter,
       }),
-    [items, config]
+    [items, config],
   );
 
   const isPacking = items.length > 0 && settledPackKey !== packKey;
 
-  // Run MaxRects packing in Web Worker whenever items or config changes
+  // Run MaxRects/TrueShape packing in Web Worker whenever items or config changes (debounced 350ms for rapid Qty/width edits)
   useEffect(() => {
     let cancelled = false;
 
-    const packable: PackableItem[] = items.map((i) => {
-      const isFineAngle = (i.manualRotationDeg ?? 0) % 90 !== 0;
-      return {
-        id: i.id,
-        fileName: i.fileName,
-        wCm: i.targetCm.w,
-        hCm: i.targetCm.h,
-        qty: i.qty,
-        lockOrientation: isFineAngle ? true : i.lockOrientation,
-        manualRotationDeg: isFineAngle
-          ? 0
-          : ((i.manualRotationDeg ?? 0) as RotationDeg),
-        alphaMask: i.alphaMask,
-      };
-    });
-
-    packItems(packable, config)
-      .then((res) => {
-        if (!cancelled) {
-          setResult(res);
-          setSettledPackKey(packKey);
-        }
-      })
-      .catch((err) => {
-        console.error('Packing error:', err);
-        if (!cancelled) {
-          setSettledPackKey(packKey);
-        }
+    const runPack = () => {
+      const packable: PackableItem[] = items.map((i) => {
+        const isFineAngle = (i.manualRotationDeg ?? 0) % 90 !== 0;
+        return {
+          id: i.id,
+          fileName: i.fileName,
+          wCm: i.targetCm.w,
+          hCm: i.targetCm.h,
+          qty: i.qty,
+          lockOrientation: isFineAngle ? true : i.lockOrientation,
+          manualRotationDeg: isFineAngle
+            ? 0
+            : ((i.manualRotationDeg ?? 0) as RotationDeg),
+          alphaMask: i.alphaMask,
+        };
       });
 
+      packItems(packable, config)
+        .then((res) => {
+          if (!cancelled) {
+            setResult(res);
+            setSettledPackKey(packKey);
+          }
+        })
+        .catch((err) => {
+          console.error("Packing error:", err);
+          if (!cancelled) {
+            setSettledPackKey(packKey);
+          }
+        });
+    };
+
+    if (items.length === 0) {
+      runPack();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const timer = window.setTimeout(runPack, 350);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [items, config, packItems, packKey]);
+
+  const maybeAutoStraighten = useCallback(
+    async (item: DesignItem): Promise<DesignItem> => {
+      if (item.presetRegions && item.presetRegions.length > 1) {
+        return item;
+      }
+      try {
+        const { angleDeg } = findOptimalStraightenAngle(
+          item.alphaMask,
+          item.trimmedPx,
+        );
+        if (angleDeg === 0) return item;
+
+        const baseBlob = item.trimmedBlob;
+        const basePx = item.trimmedPx;
+        const cmPerPx = item.targetCm.w / Math.max(1, item.trimmedPx.w);
+        const rotatedFile = await rotatePngBlobByAngle(
+          baseBlob,
+          angleDeg,
+          item.fileName,
+        );
+        const trimmed = await trimFile(rotatedFile);
+        const newW = Math.max(
+          0.5,
+          Number((trimmed.trimmedPx.w * cmPerPx).toFixed(1)),
+        );
+        const newH = calculateHeightFromWidth(
+          newW,
+          trimmed.trimmedPx.w,
+          trimmed.trimmedPx.h,
+        );
+        const dpi = calculateDpi(trimmed.trimmedPx.w, newW);
+        URL.revokeObjectURL(item.objectUrl);
+        return {
+          ...item,
+          trimmedPx: trimmed.trimmedPx,
+          trimBox: trimmed.trimBox,
+          trimmedBlob: trimmed.trimmedBlob,
+          objectUrl: URL.createObjectURL(trimmed.trimmedBlob),
+          alphaMask: trimmed.alphaMask,
+          baseTrimmedBlob: baseBlob,
+          baseTrimmedPx: basePx,
+          targetCm: { w: newW, h: newH },
+          dpi,
+          dpiWarning: item.isVector ? false : dpi < LOW_DPI_THRESHOLD,
+          manualRotationDeg: angleDeg,
+        };
+      } catch {
+        return item;
+      }
+    },
+    [trimFile],
+  );
 
   const handleFilesSelected = useCallback(
     async (fileList: FileList | File[]) => {
@@ -209,15 +285,15 @@ export default function HomePage() {
 
       for (const file of files) {
         const lowerName = file.name.toLowerCase();
-        const isPng = file.type === 'image/png' || lowerName.endsWith('.png');
-        const isCdr = lowerName.endsWith('.cdr');
+        const isPng = file.type === "image/png" || lowerName.endsWith(".png");
+        const isCdr = lowerName.endsWith(".cdr");
         const isPdf =
-          file.type === 'application/pdf' || lowerName.endsWith('.pdf');
+          file.type === "application/pdf" || lowerName.endsWith(".pdf");
         const isSvg =
-          file.type === 'image/svg+xml' || lowerName.endsWith('.svg');
+          file.type === "image/svg+xml" || lowerName.endsWith(".svg");
         if (!isPng && !isCdr && !isSvg && !isPdf) {
           errors.push(
-            `${file.name}: hanya mendukung format .pdf, .png, .svg, atau .cdr`
+            `${file.name}: hanya mendukung format .pdf, .png, .svg, atau .cdr`,
           );
           continue;
         }
@@ -229,7 +305,7 @@ export default function HomePage() {
       }
 
       if (errors.length > 0) {
-        setUploadError(errors.join(' | '));
+        setUploadError(errors.join(" | "));
       }
       if (validFiles.length === 0) return;
 
@@ -256,13 +332,13 @@ export default function HomePage() {
 
         for (const file of validFiles) {
           const lower = file.name.toLowerCase();
-          if (lower.endsWith('.cdr')) {
+          if (lower.endsWith(".cdr")) {
             setProcessingMessage(`Mengonversi ${file.name}...`);
             const formData = new FormData();
-            formData.append('file', file);
+            formData.append("file", file);
 
-            const res = await fetch('/api/convert-cdr', {
-              method: 'POST',
+            const res = await fetch("/api/convert-cdr", {
+              method: "POST",
               body: formData,
             });
             const data = (await res.json()) as {
@@ -282,7 +358,7 @@ export default function HomePage() {
 
             if (!res.ok || !data.files || data.files.length === 0) {
               conversionErrors.push(
-                `${file.name}: ${data.error || 'Gagal mengonversi file .cdr'}`
+                `${file.name}: ${data.error || "Gagal mengonversi file .cdr"}`,
               );
               continue;
             }
@@ -292,11 +368,11 @@ export default function HomePage() {
                 // Fast SVG-only path (Inkscape): rasterize preview & extract SVG groups in browser
                 const { pngFile, meta } = await rasterizeSvgToPng(
                   converted.svgText,
-                  converted.fileName
+                  converted.fileName,
                 );
                 const svgGroups = extractSvgGroupRegions(
                   converted.svgText,
-                  meta.viewBox
+                  meta.viewBox,
                 );
                 pngEntriesToProcess.push({
                   file: pngFile,
@@ -315,7 +391,7 @@ export default function HomePage() {
                 bytes[idx] = binaryStr.charCodeAt(idx);
               }
               const pngFile = new File([bytes], converted.fileName, {
-                type: 'image/png',
+                type: "image/png",
               });
               pngEntriesToProcess.push({
                 file: pngFile,
@@ -333,7 +409,10 @@ export default function HomePage() {
                 cdrSource: converted.cdrSource,
               });
             }
-          } else if (lower.endsWith('.pdf') || file.type === 'application/pdf') {
+          } else if (
+            lower.endsWith(".pdf") ||
+            file.type === "application/pdf"
+          ) {
             setProcessingMessage(`Membaca halaman PDF CMYK ${file.name}...`);
             const pdfEntries = await renderPdfToPageEntries(file);
             for (const pe of pdfEntries) {
@@ -348,12 +427,12 @@ export default function HomePage() {
                 },
               });
             }
-          } else if (lower.endsWith('.svg') || file.type === 'image/svg+xml') {
+          } else if (lower.endsWith(".svg") || file.type === "image/svg+xml") {
             setProcessingMessage(`Memproses vektor ${file.name}...`);
             const svgText = await file.text();
             const { pngFile, meta } = await rasterizeSvgToPng(
               svgText,
-              file.name
+              file.name,
             );
             const svgGroups = extractSvgGroupRegions(svgText, meta.viewBox);
             pngEntriesToProcess.push({
@@ -375,8 +454,8 @@ export default function HomePage() {
         if (conversionErrors.length > 0) {
           setUploadError((prev) =>
             prev
-              ? `${prev} | ${conversionErrors.join(' | ')}`
-              : conversionErrors.join(' | ')
+              ? `${prev} | ${conversionErrors.join(" | ")}`
+              : conversionErrors.join(" | "),
           );
         }
 
@@ -402,7 +481,7 @@ export default function HomePage() {
           setProcessingMessage(
             pngEntriesToProcess.length > 1
               ? `Memproses & auto-trim (${idx + 1}/${pngEntriesToProcess.length}): ${file.name}...`
-              : `Memproses & auto-trim ${file.name}...`
+              : `Memproses & auto-trim ${file.name}...`,
           );
 
           try {
@@ -419,7 +498,7 @@ export default function HomePage() {
                 : 1;
             // When importing directly from CorelDRAW (.cdr), preserve exact 2-decimal cm dimensions!
             const useExactCdrSize = Boolean(
-              cdrSource && preferredWidthCm && preferredHeightCm
+              cdrSource && preferredWidthCm && preferredHeightCm,
             );
             const defaultW = Math.max(
               0.5,
@@ -428,11 +507,10 @@ export default function HomePage() {
                 : preferredWidthCm
                   ? Number(
                       (
-                        preferredWidthCm *
-                        (trimRatioW < 0.96 ? trimRatioW : 1)
-                      ).toFixed(2)
+                        preferredWidthCm * (trimRatioW < 0.96 ? trimRatioW : 1)
+                      ).toFixed(2),
                     )
-                  : pxToCmAtDpi(trimmed.trimmedPx.w, effectiveDpi)
+                  : pxToCmAtDpi(trimmed.trimmedPx.w, effectiveDpi),
             );
             const defaultH = useExactCdrSize
               ? Number(preferredHeightCm!.toFixed(2))
@@ -441,7 +519,7 @@ export default function HomePage() {
                 : calculateHeightFromWidth(
                     defaultW,
                     trimmed.trimmedPx.w,
-                    trimmed.trimmedPx.h
+                    trimmed.trimmedPx.h,
                   );
             const dpi = calculateDpi(trimmed.trimmedPx.w, defaultW);
 
@@ -458,7 +536,7 @@ export default function HomePage() {
                 baseVb,
                 trimmed.originalPx,
                 trimmed.trimBox,
-                trimmed.trimmedPx
+                trimmed.trimmedPx,
               );
             }
 
@@ -475,11 +553,11 @@ export default function HomePage() {
                 const ty = Math.max(0, Math.round(rawY - trimmed.trimBox.minY));
                 const tx2 = Math.min(
                   trimmed.trimmedPx.w,
-                  Math.round(rawX2 - trimmed.trimBox.minX)
+                  Math.round(rawX2 - trimmed.trimBox.minX),
                 );
                 const ty2 = Math.min(
                   trimmed.trimmedPx.h,
-                  Math.round(rawY2 - trimmed.trimBox.minY)
+                  Math.round(rawY2 - trimmed.trimBox.minY),
                 );
                 if (tx2 - tx > 4 && ty2 - ty > 4) {
                   mapped.push({
@@ -505,45 +583,51 @@ export default function HomePage() {
                   pdfPageMeta.pageWpt,
                   pdfPageMeta.pageHpt,
                   trimmed.originalPx,
-                  trimmed.trimBox
+                  trimmed.trimBox,
                 ),
               };
             }
 
-            processed.push({
-              id: `item_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-              fileName: file.name,
-              fileSize: file.size,
-              originalPx: trimmed.originalPx,
-              trimmedPx: trimmed.trimmedPx,
-              trimBox: trimmed.trimBox,
-              targetCm: { w: defaultW, h: defaultH },
-              qty: 1,
-              lockOrientation: false,
-              manualRotationDeg: 0,
-              dpi,
-              dpiWarning:
-                vectorSvg || pdfSource ? false : dpi < LOW_DPI_THRESHOLD,
-              trimmedBlob: trimmed.trimmedBlob,
-              objectUrl: URL.createObjectURL(trimmed.trimmedBlob),
-              alphaMask: trimmed.alphaMask,
-              vectorSvg,
-              vectorViewBox,
-              isVector: Boolean(vectorSvg || pdfSource),
-              presetRegions,
-              cdrSource,
-              pdfSource,
-            });
+            processed.push(
+              await maybeAutoStraighten({
+                id: `item_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+                fileName: file.name,
+                fileSize: file.size,
+                originalPx: trimmed.originalPx,
+                trimmedPx: trimmed.trimmedPx,
+                trimBox: trimmed.trimBox,
+                targetCm: { w: defaultW, h: defaultH },
+                qty: 1,
+                lockOrientation: false,
+                manualRotationDeg: 0,
+                dpi,
+                dpiWarning:
+                  vectorSvg || pdfSource ? false : dpi < LOW_DPI_THRESHOLD,
+                trimmedBlob: trimmed.trimmedBlob,
+                objectUrl: URL.createObjectURL(trimmed.trimmedBlob),
+                alphaMask: trimmed.alphaMask,
+                vectorSvg,
+                vectorViewBox,
+                isVector: Boolean(vectorSvg || pdfSource),
+                presetRegions,
+                cdrSource,
+                pdfSource,
+              }),
+            );
           } catch (fileErr) {
             const msg =
-              fileErr instanceof Error ? fileErr.message : 'Gagal decode gambar';
+              fileErr instanceof Error
+                ? fileErr.message
+                : "Gagal decode gambar";
             trimErrors.push(`${file.name}: ${msg}`);
           }
         }
 
         if (trimErrors.length > 0) {
           setUploadError((prev) =>
-            prev ? `${prev} | ${trimErrors.join(' | ')}` : trimErrors.join(' | ')
+            prev
+              ? `${prev} | ${trimErrors.join(" | ")}`
+              : trimErrors.join(" | "),
           );
         }
 
@@ -554,29 +638,142 @@ export default function HomePage() {
         setUploadError(
           err instanceof Error
             ? `Gagal memproses gambar: ${err.message}`
-            : 'Gagal memproses gambar PNG.'
+            : "Gagal memproses gambar PNG.",
         );
       } finally {
         setIsProcessingFiles(false);
         setProcessingMessage(null);
       }
     },
-    [trimFile]
+    [trimFile, maybeAutoStraighten],
+  );
+
+  const handleJsonFileSelected = useCallback(
+    async (file: File) => {
+      setUploadError(null);
+      setIsProcessingFiles(true);
+      setProcessingMessage('Membaca JSON & mengunduh file CDR...');
+
+      try {
+        const text = await file.text();
+        const rawParsed = JSON.parse(text) as unknown;
+        const orders = Array.isArray(rawParsed) ? rawParsed : [rawParsed];
+
+        setProcessingMessage(
+          'Mencocokkan QR Code di CorelDRAW & menghapus QR...'
+        );
+        const res = await fetch('/api/import-json-cdr', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orders }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          error?: string;
+          unmatched?: string[];
+          items?: Array<{
+            kodeDesign: string;
+            kodeBagian: string;
+            qty: number;
+            fileName: string;
+            pngBase64: string;
+            widthCm: number;
+            heightCm: number;
+            dpi: number;
+            cdrSource: {
+              token: string;
+              pageIndex: number;
+              shapeStaticId: number;
+              removeSubStaticId?: number;
+            };
+          }>;
+        };
+
+        if (!res.ok || !data.ok || !data.items) {
+          throw new Error(data.error || 'Gagal mengimpor JSON & CDR.');
+        }
+
+        const processed: DesignItem[] = [];
+        for (let i = 0; i < data.items.length; i++) {
+          const entry = data.items[i];
+          setProcessingMessage(
+            `Memproses desain ${i + 1}/${data.items.length} (${entry.kodeBagian})...`
+          );
+          const pngBlob = await (await fetch(entry.pngBase64)).blob();
+          const pngFile = new File([pngBlob], entry.fileName, {
+            type: 'image/png',
+          });
+          const trimmed = await trimFile(pngFile);
+
+          const defaultW = Math.max(0.5, Number(entry.widthCm.toFixed(1)));
+          const defaultH = calculateHeightFromWidth(
+            defaultW,
+            trimmed.trimmedPx.w,
+            trimmed.trimmedPx.h
+          );
+          const dpi = calculateDpi(trimmed.trimmedPx.w, defaultW);
+
+          processed.push(
+            await maybeAutoStraighten({
+              id: `item_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+              fileName: entry.fileName,
+              fileSize: pngFile.size,
+              originalPx: trimmed.originalPx,
+              trimmedPx: trimmed.trimmedPx,
+              trimBox: trimmed.trimBox,
+              targetCm: { w: defaultW, h: defaultH },
+              qty: Math.max(1, entry.qty),
+              lockOrientation: false,
+              manualRotationDeg: 0,
+              dpi,
+              dpiWarning: false,
+              trimmedBlob: trimmed.trimmedBlob,
+              objectUrl: URL.createObjectURL(trimmed.trimmedBlob),
+              alphaMask: trimmed.alphaMask,
+              isVector: true,
+              cdrSource: entry.cdrSource,
+            })
+          );
+        }
+
+        if (processed.length > 0) {
+          setItems((prev) => [...prev, ...processed]);
+        }
+
+        if (data.unmatched && data.unmatched.length > 0) {
+          setUploadError(
+            `Sebagian kodeBagian tidak ditemukan QR-nya di CDR: ${data.unmatched.join(', ')}`
+          );
+        } else if (processed.length === 0) {
+          setUploadError('Tidak ada desain yang cocok antara JSON dan QR Code di CDR.');
+        }
+      } catch (err) {
+        setUploadError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal memproses file JSON ERP AJT.'
+        );
+      } finally {
+        setIsProcessingFiles(false);
+        setProcessingMessage(null);
+      }
+    },
+    [trimFile, maybeAutoStraighten],
   );
 
   const handleImportCorelSelection = useCallback(
-    async (mode: 'merged' | 'separate') => {
+    async (mode: "merged" | "separate") => {
       setUploadError(null);
       setIsProcessingFiles(true);
       setProcessingMessage(
-        mode === 'separate'
-          ? 'Mengambil seleksi CorelDRAW (pisah per objek)...'
-          : 'Mengambil seleksi aktif dari CorelDRAW...'
+        mode === "separate"
+          ? "Mengambil seleksi CorelDRAW (pisah per objek)..."
+          : "Mengambil seleksi aktif dari CorelDRAW...",
       );
       try {
-        const res = await fetch('/api/corel-selection', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+        const res = await fetch("/api/corel-selection", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ mode }),
         });
         const data = (await res.json()) as {
@@ -594,7 +791,7 @@ export default function HomePage() {
 
         if (!res.ok || !data.files || data.files.length === 0) {
           setUploadError(
-            data.error || 'Gagal mengambil seleksi dari CorelDRAW.'
+            data.error || "Gagal mengambil seleksi dari CorelDRAW.",
           );
           return;
         }
@@ -605,7 +802,7 @@ export default function HomePage() {
           setProcessingMessage(
             data.files.length > 1
               ? `Memproses & auto-trim (${i + 1}/${data.files.length})...`
-              : 'Memproses & auto-trim gambar...'
+              : "Memproses & auto-trim gambar...",
           );
           const binaryStr = atob(converted.base64);
           const bytes = new Uint8Array(binaryStr.length);
@@ -613,7 +810,7 @@ export default function HomePage() {
             bytes[idx] = binaryStr.charCodeAt(idx);
           }
           const pngFile = new File([bytes], converted.fileName, {
-            type: 'image/png',
+            type: "image/png",
           });
 
           const trimmed = await trimFile(pngFile);
@@ -630,16 +827,15 @@ export default function HomePage() {
             converted.widthCm && converted.widthCm > 0
               ? Number(
                   (
-                    converted.widthCm *
-                    (trimRatioW < 0.96 ? trimRatioW : 1)
-                  ).toFixed(1)
+                    converted.widthCm * (trimRatioW < 0.96 ? trimRatioW : 1)
+                  ).toFixed(1),
                 )
-              : pxToCmAtDpi(trimmed.trimmedPx.w, effectiveDpi)
+              : pxToCmAtDpi(trimmed.trimmedPx.w, effectiveDpi),
           );
           const defaultH = calculateHeightFromWidth(
             defaultW,
             trimmed.trimmedPx.w,
-            trimmed.trimmedPx.h
+            trimmed.trimmedPx.h,
           );
           const dpi = calculateDpi(trimmed.trimmedPx.w, defaultW);
           const vectorSvg = converted.svgText;
@@ -650,30 +846,32 @@ export default function HomePage() {
               meta.viewBox,
               trimmed.originalPx,
               trimmed.trimBox,
-              trimmed.trimmedPx
+              trimmed.trimmedPx,
             );
           }
 
-          processed.push({
-            id: `item_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
-            fileName: pngFile.name,
-            fileSize: pngFile.size,
-            originalPx: trimmed.originalPx,
-            trimmedPx: trimmed.trimmedPx,
-            trimBox: trimmed.trimBox,
-            targetCm: { w: defaultW, h: defaultH },
-            qty: 1,
-            lockOrientation: false,
-            manualRotationDeg: 0,
-            dpi,
-            dpiWarning: vectorSvg ? false : dpi < LOW_DPI_THRESHOLD,
-            trimmedBlob: trimmed.trimmedBlob,
-            objectUrl: URL.createObjectURL(trimmed.trimmedBlob),
-            alphaMask: trimmed.alphaMask,
-            vectorSvg,
-            vectorViewBox,
-            isVector: Boolean(vectorSvg),
-          });
+          processed.push(
+            await maybeAutoStraighten({
+              id: `item_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+              fileName: pngFile.name,
+              fileSize: pngFile.size,
+              originalPx: trimmed.originalPx,
+              trimmedPx: trimmed.trimmedPx,
+              trimBox: trimmed.trimBox,
+              targetCm: { w: defaultW, h: defaultH },
+              qty: 1,
+              lockOrientation: false,
+              manualRotationDeg: 0,
+              dpi,
+              dpiWarning: vectorSvg ? false : dpi < LOW_DPI_THRESHOLD,
+              trimmedBlob: trimmed.trimmedBlob,
+              objectUrl: URL.createObjectURL(trimmed.trimmedBlob),
+              alphaMask: trimmed.alphaMask,
+              vectorSvg,
+              vectorViewBox,
+              isVector: Boolean(vectorSvg),
+            }),
+          );
         }
 
         setItems((prev) => [...prev, ...processed]);
@@ -681,14 +879,14 @@ export default function HomePage() {
         setUploadError(
           err instanceof Error
             ? `Gagal mengambil seleksi CorelDRAW: ${err.message}`
-            : 'Gagal mengambil seleksi CorelDRAW.'
+            : "Gagal mengambil seleksi CorelDRAW.",
         );
       } finally {
         setIsProcessingFiles(false);
         setProcessingMessage(null);
       }
     },
-    [trimFile]
+    [trimFile],
   );
 
   const handleUpdateItemWidth = useCallback((id: string, widthCm: number) => {
@@ -699,7 +897,7 @@ export default function HomePage() {
         const h = calculateHeightFromWidth(
           safeW,
           item.trimmedPx.w,
-          item.trimmedPx.h
+          item.trimmedPx.h,
         );
         const dpi = calculateDpi(item.trimmedPx.w, safeW);
         return {
@@ -708,7 +906,7 @@ export default function HomePage() {
           dpi,
           dpiWarning: dpi < LOW_DPI_THRESHOLD,
         };
-      })
+      }),
     );
   }, []);
 
@@ -718,12 +916,12 @@ export default function HomePage() {
         if (item.id !== id) return item;
         const defaultW = Math.max(
           0.5,
-          pxToCmAtDpi(item.trimmedPx.w, DEFAULT_DPI)
+          pxToCmAtDpi(item.trimmedPx.w, DEFAULT_DPI),
         );
         const h = calculateHeightFromWidth(
           defaultW,
           item.trimmedPx.w,
-          item.trimmedPx.h
+          item.trimmedPx.h,
         );
         const dpi = calculateDpi(item.trimmedPx.w, defaultW);
         return {
@@ -732,13 +930,13 @@ export default function HomePage() {
           dpi,
           dpiWarning: dpi < LOW_DPI_THRESHOLD,
         };
-      })
+      }),
     );
   }, []);
 
   const handleUpdateItemQty = useCallback((id: string, qty: number) => {
     setItems((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, qty } : item))
+      prev.map((item) => (item.id === id ? { ...item, qty } : item)),
     );
   }, []);
 
@@ -747,8 +945,8 @@ export default function HomePage() {
       prev.map((item) =>
         item.id === id
           ? { ...item, lockOrientation: !item.lockOrientation }
-          : item
-      )
+          : item,
+      ),
     );
   }, []);
 
@@ -768,32 +966,31 @@ export default function HomePage() {
       if (!prevWasFine && !nextIsFine) {
         setItems((prev) =>
           prev.map((item) =>
-            item.id === id ? { ...item, manualRotationDeg: normalized } : item
-          )
+            item.id === id ? { ...item, manualRotationDeg: normalized } : item,
+          ),
         );
         return;
       }
 
       const baseBlob = target.baseTrimmedBlob ?? target.trimmedBlob;
       const basePx = target.baseTrimmedPx ?? target.trimmedPx;
-      const cmPerPx =
-        target.targetCm.w / Math.max(1, target.trimmedPx.w);
+      const cmPerPx = target.targetCm.w / Math.max(1, target.trimmedPx.w);
 
       try {
         if (!nextIsFine) {
           // Restore crisp 0° base blob and apply 0/90/180/270 via packer
           const baseFile = new File([baseBlob], target.fileName, {
-            type: 'image/png',
+            type: "image/png",
           });
           const trimmed = await trimFile(baseFile);
           const restoredW = Math.max(
             0.5,
-            Number((trimmed.trimmedPx.w * cmPerPx).toFixed(1))
+            Number((trimmed.trimmedPx.w * cmPerPx).toFixed(1)),
           );
           const restoredH = calculateHeightFromWidth(
             restoredW,
             trimmed.trimmedPx.w,
-            trimmed.trimmedPx.h
+            trimmed.trimmedPx.h,
           );
           const dpi = calculateDpi(trimmed.trimmedPx.w, restoredW);
           const newUrl = URL.createObjectURL(trimmed.trimmedBlob);
@@ -816,24 +1013,24 @@ export default function HomePage() {
                 dpiWarning: item.isVector ? false : dpi < LOW_DPI_THRESHOLD,
                 manualRotationDeg: normalized,
               };
-            })
+            }),
           );
         } else {
           // Fine angle (e.g. 10°, 20°, 30°...): rotate from original 0° base blob
           const rotatedFile = await rotatePngBlobByAngle(
             baseBlob,
             normalized,
-            target.fileName
+            target.fileName,
           );
           const trimmed = await trimFile(rotatedFile);
           const newW = Math.max(
             0.5,
-            Number((trimmed.trimmedPx.w * cmPerPx).toFixed(1))
+            Number((trimmed.trimmedPx.w * cmPerPx).toFixed(1)),
           );
           const newH = calculateHeightFromWidth(
             newW,
             trimmed.trimmedPx.w,
-            trimmed.trimmedPx.h
+            trimmed.trimmedPx.h,
           );
           const dpi = calculateDpi(trimmed.trimmedPx.w, newW);
           const newUrl = URL.createObjectURL(trimmed.trimmedBlob);
@@ -856,29 +1053,29 @@ export default function HomePage() {
                 dpiWarning: item.isVector ? false : dpi < LOW_DPI_THRESHOLD,
                 manualRotationDeg: normalized,
               };
-            })
+            }),
           );
         }
       } catch (err) {
-        console.error('Rotation error:', err);
+        console.error("Rotation error:", err);
       }
     },
-    [trimFile]
+    [trimFile],
   );
 
   const handleConfirmRegions = useCallback(
     async (
       sourceItem: DesignItem,
       selectedRegions: ImageRegion[],
-      replaceOriginal: boolean
+      replaceOriginal: boolean,
     ) => {
       setUploadError(null);
       setIsProcessingFiles(true);
       setProcessingMessage(
-        `Memotong ${selectedRegions.length} bagian dari ${sourceItem.fileName}...`
+        `Memotong ${selectedRegions.length} bagian dari ${sourceItem.fileName}...`,
       );
       try {
-        const baseName = sourceItem.fileName.replace(/\.[^.]+$/, '');
+        const baseName = sourceItem.fileName.replace(/\.[^.]+$/, "");
         const cmPerPxX =
           sourceItem.targetCm.w / Math.max(1, sourceItem.trimmedPx.w);
 
@@ -888,19 +1085,19 @@ export default function HomePage() {
             const croppedFile = await cropRegionToPngFile(
               sourceItem.trimmedBlob,
               reg,
-              partName
+              partName,
             );
             const trimmed = await trimFile(croppedFile);
 
             // Preserve exact 1:1 physical cm scale from parent item
             const croppedW = Math.max(
               0.5,
-              Number((trimmed.trimmedPx.w * cmPerPxX).toFixed(1))
+              Number((trimmed.trimmedPx.w * cmPerPxX).toFixed(1)),
             );
             const croppedH = calculateHeightFromWidth(
               croppedW,
               trimmed.trimmedPx.w,
-              trimmed.trimmedPx.h
+              trimmed.trimmedPx.h,
             );
             const dpi = calculateDpi(trimmed.trimmedPx.w, croppedW);
 
@@ -910,13 +1107,13 @@ export default function HomePage() {
                 sourceItem.vectorViewBox,
                 sourceItem.trimmedPx.w,
                 sourceItem.trimmedPx.h,
-                reg
+                reg,
               );
               vectorViewBox = computeTrimmedViewBox(
                 regionVb,
                 trimmed.originalPx,
                 trimmed.trimBox,
-                trimmed.trimmedPx
+                trimmed.trimmedPx,
               );
             }
 
@@ -926,7 +1123,7 @@ export default function HomePage() {
                 sourceItem.pdfSource.cropBoxPt,
                 sourceItem.trimmedPx.w,
                 sourceItem.trimmedPx.h,
-                reg
+                reg,
               );
               const trimmedBoxPt = computeCroppedPdfBoxPt(
                 regionBoxPt,
@@ -937,7 +1134,7 @@ export default function HomePage() {
                   y: trimmed.trimBox.minY,
                   w: trimmed.trimmedPx.w,
                   h: trimmed.trimmedPx.h,
-                }
+                },
               );
               pdfSource = {
                 pdfBytes: sourceItem.pdfSource.pdfBytes,
@@ -970,8 +1167,8 @@ export default function HomePage() {
               isVector: Boolean(sourceItem.vectorSvg || pdfSource),
               pdfSource,
             };
-            return item;
-          })
+            return maybeAutoStraighten(item);
+          }),
         );
 
         setItems((prev) => {
@@ -990,14 +1187,14 @@ export default function HomePage() {
         setUploadError(
           err instanceof Error
             ? `Gagal memotong bagian desain: ${err.message}`
-            : 'Gagal memotong bagian desain.'
+            : "Gagal memotong bagian desain.",
         );
       } finally {
         setIsProcessingFiles(false);
         setProcessingMessage(null);
       }
     },
-    [trimFile]
+    [trimFile],
   );
 
   const handleRemoveItem = useCallback((id: string) => {
@@ -1030,7 +1227,7 @@ export default function HomePage() {
       await exportPdf1To1(items, config, result);
     } catch (err) {
       setExportError(
-        err instanceof Error ? err.message : 'Gagal mengekspor PDF 1:1.'
+        err instanceof Error ? err.message : "Gagal mengekspor PDF 1:1.",
       );
     } finally {
       setIsExportingPdf(false);
@@ -1044,9 +1241,7 @@ export default function HomePage() {
       await exportCdrNativeCmyk(items, config, result);
     } catch (err) {
       setExportError(
-        err instanceof Error
-          ? err.message
-          : 'Gagal mengekspor CDR CMYK 1:1.'
+        err instanceof Error ? err.message : "Gagal mengekspor CDR CMYK 1:1.",
       );
     } finally {
       setIsExportingCdr(false);
@@ -1066,7 +1261,8 @@ export default function HomePage() {
               Auto Gang Sheet Builder
             </h1>
             <p className="text-[11px] text-slate-500">
-              Otomatisasi Layouting DTF • Auto-Trim, MaxRects &amp; True-Shape 1:1 RIP Export
+              Otomatisasi Layouting DTF • Auto-Trim, MaxRects &amp; True-Shape
+              1:1 RIP Export
             </p>
           </div>
         </div>
@@ -1087,6 +1283,7 @@ export default function HomePage() {
             processingMessage={processingMessage}
             uploadError={uploadError}
             onFilesSelected={handleFilesSelected}
+            onJsonFileSelected={handleJsonFileSelected}
             onImportCorelSelection={handleImportCorelSelection}
             onUpdateItemWidth={handleUpdateItemWidth}
             onResetItemWidthTo300Dpi={handleResetItemWidthTo300Dpi}
@@ -1108,10 +1305,10 @@ export default function HomePage() {
             isLoading={isProcessingFiles || isPacking}
             loadingText={
               isProcessingFiles
-                ? processingMessage || 'Memproses & memotong file desain...'
-                : config.packingMode === 'ultra'
-                  ? 'Mode Super Hemat: mencari panjang roll terpendek...'
-                  : 'Menyusun desain ke kanvas...'
+                ? processingMessage || "Memproses & memotong file desain..."
+                : config.packingMode === "ultra"
+                  ? "Mode Super Hemat: mencari panjang roll terpendek..."
+                  : "Menyusun desain ke kanvas..."
             }
             isExportingPdf={isExportingPdf}
             isExportingCdr={isExportingCdr}

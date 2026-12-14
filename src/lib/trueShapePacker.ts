@@ -535,14 +535,30 @@ export function packGangSheetTrueShape(
         let foundPocket = false;
         let pGx = 0;
         let pGy = 0;
+        const step = pocketMaxX > 24 && pocketMaxY > 24 ? 3 : 1;
 
-        outerPocket: for (let gy = 0; gy <= pocketMaxY; gy++) {
-          for (let gx = 0; gx <= pocketMaxX; gx++) {
+        outerPocket: for (let gy = 0; gy <= pocketMaxY; gy += step) {
+          if (bestVariant !== null && gy > bestGy + step) {
+            break outerPocket;
+          }
+          for (let gx = 0; gx <= pocketMaxX; gx += step) {
             if (board.canPlace(variant, gx, gy)) {
               pGx = gx;
               pGy = gy;
               foundPocket = true;
               break outerPocket;
+            }
+          }
+        }
+
+        if (foundPocket && step > 1) {
+          // Refine to exact 1-cell (1mm) top-left position
+          for (let pass = 0; pass < 2; pass++) {
+            while (pGy > 0 && board.canPlace(variant, pGx, pGy - 1)) {
+              pGy--;
+            }
+            while (pGx > 0 && board.canPlace(variant, pGx - 1, pGy)) {
+              pGx--;
             }
           }
         }
@@ -595,12 +611,31 @@ export function packGangSheetTrueShape(
             break;
           }
 
+          const rowStartGx = gx;
+          const stepX = maxX - rowStartGx > 24 ? 3 : 1;
+          let hitGx = -1;
           while (gx <= maxX) {
             if (board.canPlace(variant, gx, gy)) {
-              found = true;
+              hitGx = gx;
               break;
             }
-            gx++;
+            if (gx === maxX) break;
+            gx = Math.min(maxX, gx + stepX);
+          }
+
+          if (hitGx !== -1) {
+            if (stepX > 1) {
+              const fineStart = Math.max(rowStartGx, hitGx - stepX + 1);
+              for (let fx = fineStart; fx <= hitGx; fx++) {
+                if (board.canPlace(variant, fx, gy)) {
+                  gx = fx;
+                  break;
+                }
+              }
+            } else {
+              gx = hitGx;
+            }
+            found = true;
           }
 
           if (found) break;

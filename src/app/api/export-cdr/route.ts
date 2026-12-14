@@ -1,11 +1,56 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { execFile } from 'child_process';
-import { existsSync, promises as fs } from 'fs';
+import crypto from 'crypto';
+import { createReadStream, existsSync, promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
+import { Readable } from 'stream';
 import { promisify } from 'util';
 
 const execFileAsync = promisify(execFile);
+const EXPORT_CACHE_DIR = path.join(os.tmpdir(), 'gangsheet-cdr-exports');
+
+async function cleanupOldExports() {
+  try {
+    if (!existsSync(EXPORT_CACHE_DIR)) return;
+    const entries = await fs.readdir(EXPORT_CACHE_DIR);
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    await Promise.all(
+      entries.map(async (name) => {
+        const full = path.join(EXPORT_CACHE_DIR, name);
+        const st = await fs.stat(full).catch(() => null);
+        if (st && st.mtimeMs < cutoff) {
+          await fs.unlink(full).catch(() => {});
+        }
+      })
+    );
+  } catch {
+    // ignore cleanup errors
+  }
+}
+
+export async function GET(request: NextRequest) {
+  const token = request.nextUrl.searchParams.get('token') ?? '';
+  const rawName = request.nextUrl.searchParams.get('name') ?? 'gangsheet_cmyk.cdr';
+  if (!/^[a-zA-Z0-9_-]+$/.test(token)) {
+    return NextResponse.json({ error: 'Token download tidak valid.' }, { status: 400 });
+  }
+  const filePath = path.join(EXPORT_CACHE_DIR, `${token}.cdr`);
+  if (!existsSync(/*turbopackIgnore: true*/ filePath)) {
+    return NextResponse.json({ error: 'File CDR tidak ditemukan atau sudah kedaluwarsa.' }, { status: 404 });
+  }
+  const stat = await fs.stat(filePath);
+  const downloadName = rawName.replace(/[^a-zA-Z0-9._-]+/g, '_');
+  const webStream = Readable.toWeb(createReadStream(filePath)) as ReadableStream;
+  return new NextResponse(webStream, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': String(stat.size),
+      'Content-Disposition': `attachment; filename="${downloadName}"`,
+    },
+  });
+}
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -21,6 +66,7 @@ interface ClientPlacement {
     token: string;
     pageIndex: number;
     shapeStaticId: number;
+    removeSubStaticId?: number;
   };
 }
 
@@ -99,6 +145,7 @@ export async function POST(request: NextRequest) {
         cdrPath,
         pageIndex: p.cdrSource?.pageIndex ?? 1,
         shapeStaticId: p.cdrSource?.shapeStaticId ?? 0,
+        removeSubStaticId: p.cdrSource?.removeSubStaticId ?? 0,
         fallbackPngPath: fallbackPngPaths.get(p.itemId) ?? '',
       };
     });
@@ -183,16 +230,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const cdrBytes = await fs.readFile(outputCdrPath);
+    await fs.mkdir(EXPORT_CACHE_DIR, { recursive: true });
+    void cleanupOldExports();
+    const token = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+    const cachedCdrPath = path.join(EXPORT_CACHE_DIR, `${token}.cdr`);
+    await fs.copyFile(outputCdrPath, cachedCdrPath);
+
     const downloadName = (clientManifest.fileName || 'gangsheet_cmyk.cdr')
       .replace(/[^a-zA-Z0-9._-]+/g, '_');
 
-    return new NextResponse(new Uint8Array(cdrBytes), {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/octet-stream',
-        'Content-Disposition': `attachment; filename="${downloadName}"`,
-      },
+    return NextResponse.json({
+      ok: true,
+      downloadUrl: `/api/export-cdr?token=${token}&name=${encodeURIComponent(downloadName)}`,
+      fileName: downloadName,
     });
   } catch (err) {
     return NextResponse.json(

@@ -89,6 +89,7 @@ public class CdrPlacementItem {
     public string CdrPath;
     public int PageIndex;
     public int ShapeStaticId;
+    public int RemoveSubStaticId;
     public string FallbackPngPath;
 }
 
@@ -113,6 +114,23 @@ public static class CorelNativeCdrExporter {
             Shape sh = page.Shapes[i];
             if (sh.StaticID == staticId) return sh;
         }
+        return null;
+    }
+
+    private static Shape FindSubShapeByStaticId(Shape parent, int staticId, int depth) {
+        if (parent == null || staticId <= 0 || depth > 8) return null;
+        if (parent.StaticID == staticId) return parent;
+        try {
+            if (parent.Type == cdrShapeType.cdrGroupShape && parent.Shapes != null) {
+                int c = parent.Shapes.Count;
+                for (int i = 1; i <= c; i++) {
+                    Shape sub = parent.Shapes[i];
+                    if (sub.StaticID == staticId) return sub;
+                    Shape found = FindSubShapeByStaticId(sub, staticId, depth + 1);
+                    if (found != null) return found;
+                }
+            }
+        } catch { }
         return null;
     }
 
@@ -177,11 +195,18 @@ public static class CorelNativeCdrExporter {
 
                 // Move needed master shapes from firstCdrPath directly inside outDoc (ZERO clipboard color conversion!)
                 HashSet<int> neededStaticIdsOnFirst = new HashSet<int>();
+                Dictionary<int, int> removeSubByStaticId = new Dictionary<int, int>();
                 bool needWholePageOnFirst = false;
                 foreach (CdrPlacementItem p in placements) {
                     if (string.Equals(p.CdrPath, firstCdrPath, StringComparison.OrdinalIgnoreCase)) {
-                        if (p.ShapeStaticId > 0) neededStaticIdsOnFirst.Add(p.ShapeStaticId);
-                        else needWholePageOnFirst = true;
+                        if (p.ShapeStaticId > 0) {
+                            neededStaticIdsOnFirst.Add(p.ShapeStaticId);
+                            if (p.RemoveSubStaticId > 0) {
+                                removeSubByStaticId[p.ShapeStaticId] = p.RemoveSubStaticId;
+                            }
+                        } else {
+                            needWholePageOnFirst = true;
+                        }
                     }
                 }
 
@@ -219,6 +244,13 @@ public static class CorelNativeCdrExporter {
                                     sh.RotationAngle = 0;
                                 }
                             } catch { }
+                            int remSubId;
+                            if (removeSubByStaticId.TryGetValue(sh.StaticID, out remSubId) && remSubId > 0 && remSubId != sh.StaticID) {
+                                Shape qrSub = FindSubShapeByStaticId(sh, remSubId, 0);
+                                if (qrSub != null) {
+                                    try { qrSub.Delete(); } catch { }
+                                }
+                            }
                             string mKey = firstCdrPath + "|" + pIdx + "|" + sh.StaticID;
                             masterShapes[mKey] = sh;
                         } else {
@@ -283,6 +315,12 @@ public static class CorelNativeCdrExporter {
                         if (item.ShapeStaticId > 0) {
                             Shape target = FindShapeByStaticId(srcPage, item.ShapeStaticId);
                             if (target != null) {
+                                if (item.RemoveSubStaticId > 0 && item.RemoveSubStaticId != item.ShapeStaticId) {
+                                    Shape qrSub = FindSubShapeByStaticId(target, item.RemoveSubStaticId, 0);
+                                    if (qrSub != null) {
+                                        try { qrSub.Delete(); } catch { }
+                                    }
+                                }
                                 target.Copy();
                                 copied = true;
                             }
@@ -370,6 +408,7 @@ public static class CorelNativeCdrExporter {
             return placedCount;
         } finally {
             foreach (KeyValuePair<string, IVGDocument> kv in srcDocs) {
+                try { kv.Value.Dirty = false; } catch { }
                 try { kv.Value.Close(); } catch { }
                 try { Marshal.ReleaseComObject(kv.Value); } catch { }
             }
@@ -406,6 +445,7 @@ try {
         $obj.CdrPath = if ($p.cdrPath) { [string]$p.cdrPath } else { "" }
         $obj.PageIndex = if ($p.pageIndex) { [int]$p.pageIndex } else { 1 }
         $obj.ShapeStaticId = if ($p.shapeStaticId) { [int]$p.shapeStaticId } else { 0 }
+        $obj.RemoveSubStaticId = if ($p.removeSubStaticId) { [int]$p.removeSubStaticId } else { 0 }
         $obj.FallbackPngPath = if ($p.fallbackPngPath) { [string]$p.fallbackPngPath } else { "" }
         $placementObjs.Add($obj)
     }

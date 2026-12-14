@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  FileJson,
   Info,
   Lock,
   LockOpen,
@@ -29,6 +30,7 @@ interface DesignListPanelProps {
   processingMessage?: string | null;
   uploadError: string | null;
   onFilesSelected: (files: FileList | File[]) => void;
+  onJsonFileSelected?: (file: File) => void;
   onImportCorelSelection?: (mode: 'merged' | 'separate') => void;
   onUpdateItemWidth: (id: string, widthCm: number) => void;
   onResetItemWidthTo300Dpi: (id: string) => void;
@@ -48,6 +50,7 @@ export function DesignListPanel({
   processingMessage,
   uploadError,
   onFilesSelected,
+  onJsonFileSelected,
   onUpdateItemWidth,
   onResetItemWidthTo300Dpi,
   onUpdateItemQty,
@@ -59,6 +62,7 @@ export function DesignListPanel({
   onUpdateConfig,
 }: DesignListPanelProps) {
   const inputId = 'gangsheet-png-upload';
+  const jsonInputId = 'gangsheet-json-upload';
   const [isDragging, setIsDragging] = useState(false);
   const [widthDrafts, setWidthDrafts] = useState<Record<string, string>>({});
   const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
@@ -84,15 +88,35 @@ export function DesignListPanel({
   const handleRollPresetChange = (preset: RollPreset) => {
     setRollWidthDraft(null);
     if (preset === '60') {
-      onUpdateConfig({ rollPreset: '60', rollWidthCm: 60, sideMarginCm: 1 });
+      onUpdateConfig({
+        rollPreset: '60',
+        rollWidthCm: 60,
+        sideMarginCm: 1,
+        maxSheetLengthCm: 250,
+      });
     } else if (preset === '30') {
-      onUpdateConfig({ rollPreset: '30', rollWidthCm: 30, sideMarginCm: 1 });
+      onUpdateConfig({
+        rollPreset: '30',
+        rollWidthCm: 30,
+        sideMarginCm: 1,
+        maxSheetLengthCm: 0,
+      });
     } else if (preset === '110') {
-      onUpdateConfig({ rollPreset: '110', rollWidthCm: 110, sideMarginCm: 1 });
+      onUpdateConfig({
+        rollPreset: '110',
+        rollWidthCm: 110,
+        sideMarginCm: 1,
+        maxSheetLengthCm: 0,
+      });
     } else if (preset === '160') {
-      onUpdateConfig({ rollPreset: '160', rollWidthCm: 160, sideMarginCm: 1 });
+      onUpdateConfig({
+        rollPreset: '160',
+        rollWidthCm: 160,
+        sideMarginCm: 1,
+        maxSheetLengthCm: 0,
+      });
     } else {
-      onUpdateConfig({ rollPreset: 'custom' });
+      onUpdateConfig({ rollPreset: 'custom', maxSheetLengthCm: 0 });
     }
   };
 
@@ -242,45 +266,74 @@ export function DesignListPanel({
             )}
           </div>
         ) : (
-          <label
-            htmlFor={inputId}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={handleDrop}
-            className={`flex cursor-pointer items-center gap-3 rounded-lg border-2 border-dashed px-3 py-2.5 transition ${
-              isDragging
-                ? 'border-blue-500 bg-blue-50'
-                : 'border-slate-300 bg-slate-50/70 hover:border-blue-400 hover:bg-blue-50/30'
-            }`}
-          >
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs">
-              <Upload className="h-3.5 w-3.5 text-blue-600" />
-              Choose files
-            </span>
-            <span className="truncate text-xs text-slate-500">
-              {isProcessingFiles
-                ? processingMessage || 'Memproses & auto-trim gambar...'
-                : items.length > 0
-                  ? 'Klik atau drag & drop PDF (CMYK) / PNG / SVG / CDR'
-                  : `Roll ${config.rollWidthCm} cm siap • Drag & drop PDF / PNG / SVG / CDR`}
-            </span>
-            <input
-              id={inputId}
-              type="file"
-              accept=".pdf,.png,.svg,.cdr,application/pdf,image/png,image/svg+xml"
-              multiple
-              className="sr-only"
-              onChange={(e) => {
-                if (e.target.files && e.target.files.length > 0) {
-                  onFilesSelected(e.target.files);
-                  e.target.value = '';
-                }
+          <div className="space-y-2">
+            <label
+              htmlFor={inputId}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
               }}
-            />
-          </label>
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={handleDrop}
+              className={`flex cursor-pointer items-center gap-3 rounded-lg border-2 border-dashed px-3 py-2.5 transition ${
+                isDragging
+                  ? 'border-blue-500 bg-blue-50'
+                  : 'border-slate-300 bg-slate-50/70 hover:border-blue-400 hover:bg-blue-50/30'
+              }`}
+            >
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs">
+                <Upload className="h-3.5 w-3.5 text-blue-600" />
+                Choose files
+              </span>
+              <span className="truncate text-xs text-slate-500">
+                {isProcessingFiles
+                  ? processingMessage || 'Memproses & auto-trim gambar...'
+                  : items.length > 0
+                    ? 'Klik atau drag & drop PDF (CMYK) / PNG / SVG / CDR'
+                    : `Roll ${config.rollWidthCm} cm siap • Drag & drop PDF / PNG / SVG / CDR`}
+              </span>
+              <input
+                id={inputId}
+                type="file"
+                accept=".pdf,.png,.svg,.cdr,application/pdf,image/png,image/svg+xml"
+                multiple
+                className="sr-only"
+                onChange={(e) => {
+                  if (e.target.files && e.target.files.length > 0) {
+                    onFilesSelected(e.target.files);
+                    e.target.value = '';
+                  }
+                }}
+              />
+            </label>
+
+            {onJsonFileSelected && (
+              <label
+                htmlFor={jsonInputId}
+                className="flex cursor-pointer items-center gap-3 rounded-lg border border-dashed border-emerald-300 bg-emerald-50/50 px-3 py-2 transition hover:border-emerald-500 hover:bg-emerald-50"
+              >
+                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold text-emerald-700 shadow-2xs">
+                  <FileJson className="h-3.5 w-3.5 text-emerald-600" />
+                  Import JSON (AJT)
+                </span>
+                <span className="truncate text-xs text-emerald-700/80">
+                  Upload .json dari ERP AJT (otomatis tarik CDR, baca QR, hapus QR &amp; isi Qty)
+                </span>
+                <input
+                  id={jsonInputId}
+                  type="file"
+                  accept=".json,application/json"
+                  className="sr-only"
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files.length > 0) {
+                      onJsonFileSelected(e.target.files[0]);
+                      e.target.value = '';
+                    }
+                  }}
+                />
+              </label>
+            )}
+          </div>
         )}
 
         <div className="mt-2 flex items-start gap-2 rounded-lg bg-slate-50 px-2.5 py-2 text-[11px] leading-snug text-slate-500">
@@ -675,6 +728,61 @@ export function DesignListPanel({
                 </div>
               )}
             </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-medium text-slate-600">
+              Maks. Panjang per Halaman
+            </label>
+            <div className="mt-1 flex items-center gap-2">
+              <div className="relative flex-1">
+                <input
+                  type="number"
+                  min={0}
+                  max={2000}
+                  step={10}
+                  value={config.maxSheetLengthCm}
+                  onChange={(e) =>
+                    onUpdateConfig({
+                      maxSheetLengthCm: Math.max(
+                        0,
+                        parseFloat(e.target.value) || 0
+                      ),
+                    })
+                  }
+                  className="h-8 w-full rounded-md border border-slate-300 pl-2.5 pr-7 text-xs tabular-nums text-slate-800 focus:border-blue-500 focus:outline-none"
+                  placeholder="250"
+                />
+                <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
+                  cm
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onUpdateConfig({ maxSheetLengthCm: 250 })}
+                className={`h-8 rounded-md border px-2 text-[11px] font-medium transition ${
+                  config.maxSheetLengthCm === 250
+                    ? 'border-blue-500 bg-blue-50 text-blue-700'
+                    : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                250 cm
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateConfig({ maxSheetLengthCm: 0 })}
+                className={`h-8 rounded-md border px-2 text-[11px] font-medium transition ${
+                  config.maxSheetLengthCm === 0
+                    ? 'border-blue-500 bg-blue-50 text-blue-700'
+                    : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                Tanpa Batas
+              </button>
+            </div>
+            <p className="mt-1 text-[10px] text-slate-400">
+              Default terkunci 250 cm khusus roll 60 cm; roll lain bebas (isi 0 untuk tanpa batas).
+            </p>
           </div>
 
           <div className="grid grid-cols-3 gap-2">

@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { autoTrimPngMainThread, AutoTrimOutput } from '@/lib/autoTrim';
-import { packGangSheet } from '@/lib/maxrects';
-import { packGangSheetTrueShape } from '@/lib/trueShapePacker';
+import { packGangSheetMulti } from '@/lib/multiSheetPacker';
 import {
   GangSheetConfig,
   PackableItem,
@@ -111,9 +110,7 @@ export function useGangSheetWorker() {
     ): Promise<PackingResult> => {
       const worker = workerRef.current;
       if (!worker) {
-        return config.packingMode === 'shape'
-          ? packGangSheetTrueShape(items, config)
-          : packGangSheet(items, config);
+        return packGangSheetMulti(items, config);
       }
 
       const requestId = `pack_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -134,9 +131,15 @@ export function useGangSheetWorker() {
         worker.postMessage(req);
       });
 
-      // Fallback if an outdated HMR worker ignored packingMode: 'shape'
-      if (config.packingMode === 'shape' && res.packingMode !== 'shape') {
-        return packGangSheetTrueShape(items, config);
+      // Fallback if an outdated HMR worker ignored packingMode or multi-sheet splitting
+      const isStaleWorker =
+        res.result.sheets === undefined ||
+        (config.packingMode === 'shape' && res.packingMode !== 'shape') ||
+        (config.maxSheetLengthCm > 0 &&
+          res.result.totalLengthCm > config.maxSheetLengthCm + 1e-3 &&
+          res.result.sheets.length <= 1);
+      if (isStaleWorker) {
+        return packGangSheetMulti(items, config);
       }
       return res.result;
     },

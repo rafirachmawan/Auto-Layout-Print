@@ -82,14 +82,19 @@ export function PreviewCanvasPanel({
     }
   }, [items]);
 
+  const sheetCount = Math.max(1, result.sheets?.length ?? 0);
+  const sheetGapCm = Math.max(8, Math.round(config.rollWidthCm * 0.15));
+
   const handleFitToWidth = useCallback(() => {
     const container = containerRef.current;
     if (!container) return;
     const availW = Math.max(200, container.clientWidth - RULER_SIZE - 48);
-    const fitScale = Math.max(2, Math.min(24, availW / config.rollWidthCm));
+    const totalFitCm =
+      sheetCount * config.rollWidthCm + (sheetCount - 1) * sheetGapCm;
+    const fitScale = Math.max(1.5, Math.min(24, availW / totalFitCm));
     setPxPerCm(Number(fitScale.toFixed(2)));
-    setPan({ x: 24, y: 20 });
-  }, [config.rollWidthCm]);
+    setPan({ x: 24, y: 24 });
+  }, [config.rollWidthCm, sheetCount, sheetGapCm]);
 
   // Fit on initial mount or roll width change
   useEffect(() => {
@@ -122,12 +127,22 @@ export function PreviewCanvasPanel({
     ctx.fillStyle = '#e2e8f0';
     ctx.fillRect(0, 0, width, height);
 
+    const sheets =
+      result.sheets && result.sheets.length > 0
+        ? result.sheets
+        : [
+            {
+              sheetIndex: 0,
+              lengthCm: Math.max(
+                result.totalLengthCm,
+                config.rollWidthCm * 0.6
+              ),
+              itemsCount: result.totalItemsPlaced,
+            },
+          ];
+
     const sheetW = config.rollWidthCm * pxPerCm;
-    const displayLenCm = Math.max(
-      result.totalLengthCm,
-      config.rollWidthCm * 0.6
-    );
-    const sheetH = displayLenCm * pxPerCm;
+    const sheetGapPx = sheetGapCm * pxPerCm;
 
     const originX = RULER_SIZE + pan.x;
     const originY = RULER_SIZE + pan.y;
@@ -138,137 +153,170 @@ export function PreviewCanvasPanel({
     ctx.rect(RULER_SIZE, RULER_SIZE, width - RULER_SIZE, height - RULER_SIZE);
     ctx.clip();
 
-    // Sheet drop shadow
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
-    ctx.fillRect(originX + 4, originY + 4, sheetW, sheetH);
-
-    // Checkerboard inside PET film sheet
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(originX, originY, sheetW, sheetH);
-    ctx.clip();
-
-    ctx.fillStyle = darkSheetBg ? '#1e293b' : '#ffffff';
-    ctx.fillRect(originX, originY, sheetW, sheetH);
-
-    const tile = 10;
-    ctx.fillStyle = darkSheetBg ? '#334155' : '#f1f5f9';
-    const startCol = Math.max(0, Math.floor((RULER_SIZE - originX) / tile));
-    const endCol = Math.min(
-      Math.ceil(sheetW / tile),
-      Math.ceil((width - originX) / tile)
-    );
-    const startRow = Math.max(0, Math.floor((RULER_SIZE - originY) / tile));
-    const endRow = Math.min(
-      Math.ceil(sheetH / tile),
-      Math.ceil((height - originY) / tile)
-    );
-    for (let r = startRow; r < endRow; r++) {
-      for (let c = startCol; c < endCol; c++) {
-        if ((r + c) % 2 === 1) {
-          ctx.fillRect(originX + c * tile, originY + r * tile, tile, tile);
-        }
-      }
-    }
-
-    // Printable margin boundaries
     const marginPx = config.sideMarginCm * pxPerCm;
     const topMarginPx = config.topBottomMarginCm * pxPerCm;
-    ctx.save();
-    ctx.strokeStyle = 'rgba(14, 165, 233, 0.55)';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([5, 4]);
-    ctx.strokeRect(
-      originX + marginPx,
-      originY + topMarginPx,
-      Math.max(0, sheetW - 2 * marginPx),
-      Math.max(0, sheetH - 2 * topMarginPx)
-    );
-    ctx.restore();
+    const tile = 10;
 
-    // Draw placed items (apply horizontal mirror if mirrorExport is enabled)
-    ctx.save();
-    if (config.mirrorExport) {
-      ctx.translate(originX + sheetW, 0);
-      ctx.scale(-1, 1);
-      ctx.translate(-originX, 0);
-    }
-    for (const placed of result.placedItems) {
-      const x = originX + placed.xCm * pxPerCm;
-      const y = originY + placed.yCm * pxPerCm;
-      const w = placed.wCm * pxPerCm;
-      const h = placed.hCm * pxPerCm;
+    for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
+      const s = sheets[sIdx];
+      const sOriginX = originX + sIdx * (sheetW + sheetGapPx);
+      const sOriginY = originY;
+      const sH = s.lengthCm * pxPerCm;
 
-      // Frustum cull (skip horizontal cull when mirrored)
-      if (
-        (!config.mirrorExport && (x + w < RULER_SIZE || x > width)) ||
-        y + h < RULER_SIZE ||
-        y > height
-      ) {
-        continue;
-      }
+      // Sheet drop shadow
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+      ctx.fillRect(sOriginX + 4, sOriginY + 4, sheetW, sH);
 
-      const img = imageCacheRef.current.get(placed.itemId);
-      const rot = placed.rotationDeg ?? (placed.rotated ? 90 : 0);
-      if (img && img.complete && img.naturalWidth > 0) {
-        ctx.save();
-        if (rot === 90) {
-          ctx.translate(x + w, y);
-          ctx.rotate(Math.PI / 2);
-          ctx.drawImage(img, 0, 0, h, w);
-        } else if (rot === 180) {
-          ctx.translate(x + w, y + h);
-          ctx.rotate(Math.PI);
-          ctx.drawImage(img, 0, 0, w, h);
-        } else if (rot === 270) {
-          ctx.translate(x, y + h);
-          ctx.rotate(-Math.PI / 2);
-          ctx.drawImage(img, 0, 0, h, w);
-        } else {
-          ctx.drawImage(img, x, y, w, h);
-        }
-        ctx.restore();
-      } else {
-        ctx.fillStyle = 'rgba(59, 130, 246, 0.2)';
-        ctx.fillRect(x, y, w, h);
-      }
-
-      // Bounding box / Cut marks (hide noisy overlapping boxes in shape/ultra mode unless cut marks enabled)
-      if (config.showCutMarks || config.packingMode === 'rect') {
-        ctx.save();
-        if (config.showCutMarks) {
-          ctx.strokeStyle = 'rgba(30, 41, 59, 0.75)';
-          ctx.lineWidth = 1;
-          ctx.setLineDash([4, 3]);
-        } else {
-          ctx.strokeStyle = 'rgba(59, 130, 246, 0.35)';
-          ctx.lineWidth = 0.75;
-        }
-        ctx.strokeRect(x, y, w, h);
-        ctx.restore();
-      }
-    }
-    ctx.restore(); // end optional mirror transform
-
-    // Actual used length line if items placed
-    if (result.totalLengthCm > 0) {
-      const usedEndY = originY + result.totalLengthCm * pxPerCm;
+      // Checkerboard inside PET film sheet
       ctx.save();
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(originX, usedEndY);
-      ctx.lineTo(originX + sheetW, usedEndY);
-      ctx.stroke();
+      ctx.rect(sOriginX, sOriginY, sheetW, sH);
+      ctx.clip();
+
+      ctx.fillStyle = darkSheetBg ? '#1e293b' : '#ffffff';
+      ctx.fillRect(sOriginX, sOriginY, sheetW, sH);
+
+      ctx.fillStyle = darkSheetBg ? '#334155' : '#f1f5f9';
+      const startCol = Math.max(0, Math.floor((RULER_SIZE - sOriginX) / tile));
+      const endCol = Math.min(
+        Math.ceil(sheetW / tile),
+        Math.ceil((width - sOriginX) / tile)
+      );
+      const startRow = Math.max(0, Math.floor((RULER_SIZE - sOriginY) / tile));
+      const endRow = Math.min(
+        Math.ceil(sH / tile),
+        Math.ceil((height - sOriginY) / tile)
+      );
+      for (let r = startRow; r < endRow; r++) {
+        for (let c = startCol; c < endCol; c++) {
+          if ((r + c) % 2 === 1) {
+            ctx.fillRect(
+              sOriginX + c * tile,
+              sOriginY + r * tile,
+              tile,
+              tile
+            );
+          }
+        }
+      }
+
+      // Printable margin boundaries
+      ctx.save();
+      ctx.strokeStyle = 'rgba(14, 165, 233, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(
+        sOriginX + marginPx,
+        sOriginY + topMarginPx,
+        Math.max(0, sheetW - 2 * marginPx),
+        Math.max(0, sH - 2 * topMarginPx)
+      );
       ctx.restore();
+
+      // Draw placed items for this sheet (apply horizontal mirror if mirrorExport is enabled)
+      ctx.save();
+      if (config.mirrorExport) {
+        ctx.translate(sOriginX + sheetW, 0);
+        ctx.scale(-1, 1);
+        ctx.translate(-sOriginX, 0);
+      }
+      for (const placed of result.placedItems) {
+        if ((placed.sheetIndex ?? 0) !== s.sheetIndex) continue;
+
+        const x = sOriginX + placed.xCm * pxPerCm;
+        const y = sOriginY + placed.yCm * pxPerCm;
+        const w = placed.wCm * pxPerCm;
+        const h = placed.hCm * pxPerCm;
+
+        // Frustum cull (skip horizontal cull when mirrored)
+        if (
+          (!config.mirrorExport && (x + w < RULER_SIZE || x > width)) ||
+          y + h < RULER_SIZE ||
+          y > height
+        ) {
+          continue;
+        }
+
+        const img = imageCacheRef.current.get(placed.itemId);
+        const rot = placed.rotationDeg ?? (placed.rotated ? 90 : 0);
+        if (img && img.complete && img.naturalWidth > 0) {
+          ctx.save();
+          if (rot === 90) {
+            ctx.translate(x + w, y);
+            ctx.rotate(Math.PI / 2);
+            ctx.drawImage(img, 0, 0, h, w);
+          } else if (rot === 180) {
+            ctx.translate(x + w, y + h);
+            ctx.rotate(Math.PI);
+            ctx.drawImage(img, 0, 0, w, h);
+          } else if (rot === 270) {
+            ctx.translate(x, y + h);
+            ctx.rotate(-Math.PI / 2);
+            ctx.drawImage(img, 0, 0, h, w);
+          } else {
+            ctx.drawImage(img, x, y, w, h);
+          }
+          ctx.restore();
+        } else {
+          ctx.fillStyle = 'rgba(59, 130, 246, 0.2)';
+          ctx.fillRect(x, y, w, h);
+        }
+
+        // Bounding box / Cut marks (hide noisy overlapping boxes in shape/ultra mode unless cut marks enabled)
+        if (config.showCutMarks || config.packingMode === 'rect') {
+          ctx.save();
+          if (config.showCutMarks) {
+            ctx.strokeStyle = 'rgba(30, 41, 59, 0.75)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([4, 3]);
+          } else {
+            ctx.strokeStyle = 'rgba(59, 130, 246, 0.35)';
+            ctx.lineWidth = 0.75;
+          }
+          ctx.strokeRect(x, y, w, h);
+          ctx.restore();
+        }
+      }
+      ctx.restore(); // end optional mirror transform
+
+      // Actual used length line if items placed on this sheet
+      if (result.totalLengthCm > 0) {
+        const usedEndY = sOriginY + s.lengthCm * pxPerCm;
+        ctx.save();
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(sOriginX, usedEndY);
+        ctx.lineTo(sOriginX + sheetW, usedEndY);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.restore(); // end sheet clip
+
+      // Sheet outer border
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sOriginX, sOriginY, sheetW, sH);
+
+      // Canvas badge above/top-left when multiple canvases exist
+      if (sheets.length > 1) {
+        const label = `Kanvas ${sIdx + 1} (${s.lengthCm.toFixed(1)} cm)`;
+        ctx.save();
+        ctx.font = 'bold 10px ui-sans-serif, system-ui, sans-serif';
+        const textW = ctx.measureText(label).width;
+        const pillW = textW + 12;
+        const pillH = 18;
+        const pillY = Math.max(RULER_SIZE + 2, sOriginY - pillH - 4);
+        ctx.fillStyle = 'rgba(37, 99, 235, 0.92)';
+        ctx.fillRect(sOriginX, pillY, pillW, pillH);
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, sOriginX + 6, pillY + pillH / 2);
+        ctx.restore();
+      }
     }
-
-    ctx.restore(); // end sheet clip
-
-    // Sheet outer border
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(originX, originY, sheetW, sheetH);
 
     ctx.restore(); // end viewport clip
 
@@ -426,6 +474,11 @@ export function PreviewCanvasPanel({
             </p>
             <p className="text-sm font-bold text-slate-900">
               {result.totalItemsPlaced} pcs
+              {result.sheets && result.sheets.length > 1 && (
+                <span className="ml-1.5 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                  {result.sheets.length} Hal
+                </span>
+              )}
             </p>
           </div>
 
