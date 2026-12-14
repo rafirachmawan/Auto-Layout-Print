@@ -491,7 +491,138 @@ public static class CorelCdrExporter {
         }
     } catch {
         $inner = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
-        $lastError = "CorelDRAW COM error: $inner"
+        if ($inner -match 'E_NOINTERFACE|TYPE_E_CANTLOADLIBRARY|Unable to cast COM object') {
+            try {
+                $app = $null; $doc = $null
+                if ($wasRunning) {
+                    try { $app = [Runtime.InteropServices.Marshal]::GetActiveObject($selected.ProgId) } catch { }
+                    if ($null -eq $app) { try { $app = [Runtime.InteropServices.Marshal]::GetActiveObject("CorelDRAW.Application") } catch { } }
+                }
+                if ($null -eq $app) {
+                    try { $app = New-Object -ComObject $selected.ProgId } catch { $app = New-Object -ComObject "CorelDRAW.Application" }
+                }
+                if (-not $wasRunning) { try { $app.Visible = $false } catch { } }
+                try { $app.Optimization = $true } catch { }
+                try { $app.EventsEnabled = $false } catch { }
+                $doc = $app.OpenDocument($InputPath, 0)
+                if (-not $wasRunning) { try { $app.Visible = $false } catch { } }
+                try { $doc.Unit = 4 } catch { }
+
+                $pageCount = [int]$doc.Pages.Count
+                for ($i = 1; $i -le $pageCount; $i++) {
+                    $page = $doc.Pages.Item($i)
+                    $page.Activate()
+                    if ([int]$page.Shapes.Count -eq 0 -and $pageCount -gt 1) { continue }
+
+                    $wCm = 0.0; $hCm = 0.0
+                    try {
+                        $sr = $page.Shapes.All()
+                        if ($null -ne $sr -and [int]$sr.Count -gt 0) {
+                            $wCm = [double]$sr.SizeWidth
+                            $hCm = [double]$sr.SizeHeight
+                        }
+                    } catch { }
+
+                    $topCount = [int]$page.Shapes.Count
+                    $splitShapes = @()
+                    if ($wCm -gt 0 -and $hCm -gt 0 -and $topCount -ge 2 -and $topCount -le 80) {
+                        for ($sIdx = 1; $sIdx -le $topCount; $sIdx++) {
+                            $sh = $page.Shapes.Item($sIdx)
+                            $sw = [double]$sh.SizeWidth; $shH = [double]$sh.SizeHeight
+                            if ($sw -lt 0.3 -or $shH -lt 0.3) { continue }
+                            if ($sw -gt $wCm * 0.96 -and $shH -gt $hCm * 0.96) { continue }
+                            $splitShapes += $sh
+                        }
+                    }
+
+                    if ($splitShapes.Count -ge 2) {
+                        $gMaxPx = if ($splitShapes.Count -gt 15) { 2400 } else { 6000 }
+                        $gTargetDpi = if ($splitShapes.Count -gt 15) { [math]::Min($Dpi, 150) } else { $Dpi }
+                        for ($gIdx = 0; $gIdx -lt $splitShapes.Count; $gIdx++) {
+                            $sh = $splitShapes[$gIdx]
+                            try {
+                                $ra = [double]$sh.RotationAngle
+                                if ([math]::Abs($ra) -gt 0.05 -and [math]::Abs($ra - 360.0) -gt 0.05) { $sh.RotationAngle = 0 }
+                            } catch { }
+                            $sh.CreateSelection()
+                            $sw = [double]$sh.SizeWidth; $shH = [double]$sh.SizeHeight
+                            $effDpi = $gTargetDpi
+                            $maxDim = [math]::Max($sw, $shH)
+                            if ($maxDim -gt 0 -and (($maxDim / 2.54) * $gTargetDpi) -gt $gMaxPx) {
+                                $effDpi = [math]::Max(72, [int][math]::Floor(($gMaxPx * 2.54) / $maxDim))
+                            }
+                            $grpTag = if ($pageCount -eq 1) { "${safeBase}_grup$($gIdx + 1).png" } else { "${safeBase}_hal${i}_grup$($gIdx + 1).png" }
+                            $grpOut = Join-Path $OutDir $grpTag
+                            $opt = $app.CreateStructExportOptions()
+                            $opt.ImageType = 4; $opt.ResolutionX = $effDpi; $opt.ResolutionY = $effDpi
+                            $opt.SizeX = 0; $opt.SizeY = 0; $opt.AntiAliasingType = 1; $opt.Dithered = $false
+                            $opt.Transparent = $true; $opt.UseColorProfile = $true; $opt.Overwrite = $true
+                            $pal = $app.CreateStructPaletteOptions()
+                            $flt = $doc.ExportEx($grpOut, 802, 2, $opt, $pal)
+                            if ($null -ne $flt) { $flt.Finish() }
+                            if ((Test-Path $grpOut) -and (Get-Item $grpOut).Length -gt 8) {
+                                $exportedFiles += @{
+                                    fileName      = $grpTag
+                                    path          = $grpOut
+                                    svgPath       = $null
+                                    widthCm       = [math]::Round($sw, 2)
+                                    heightCm      = [math]::Round($shH, 2)
+                                    exportDpi     = $effDpi
+                                    pageIndex     = $i
+                                    shapeStaticId = [int]$sh.StaticID
+                                    groups        = @()
+                                }
+                            }
+                        }
+                        continue
+                    }
+
+                    $effPageDpi = $Dpi
+                    $maxCm = [math]::Max($wCm, $hCm)
+                    if ($maxCm -gt 0 -and (($maxCm / 2.54) * $Dpi) -gt 6000) {
+                        $effPageDpi = [math]::Max(72, [int][math]::Floor((6000 * 2.54) / $maxCm))
+                    }
+                    $fileName = if ($pageCount -eq 1) { "$safeBase.png" } else { "${safeBase}_hal${i}.png" }
+                    $outPath = Join-Path $OutDir $fileName
+                    $opt = $app.CreateStructExportOptions()
+                    $opt.ImageType = 4; $opt.ResolutionX = $effPageDpi; $opt.ResolutionY = $effPageDpi
+                    $opt.SizeX = 0; $opt.SizeY = 0; $opt.AntiAliasingType = 1; $opt.Dithered = $false
+                    $opt.Transparent = $true; $opt.UseColorProfile = $true; $opt.Overwrite = $true
+                    $pal = $app.CreateStructPaletteOptions()
+                    $flt = $doc.ExportEx($outPath, 802, 1, $opt, $pal)
+                    if ($null -ne $flt) { $flt.Finish() }
+                    if ((Test-Path $outPath) -and (Get-Item $outPath).Length -gt 8) {
+                        $exportedFiles += @{
+                            fileName      = $fileName
+                            path          = $outPath
+                            svgPath       = $null
+                            widthCm       = [math]::Round($wCm, 2)
+                            heightCm      = [math]::Round($hCm, 2)
+                            exportDpi     = $effPageDpi
+                            pageIndex     = $i
+                            shapeStaticId = 0
+                            groups        = @()
+                        }
+                    }
+                }
+
+                if ($exportedFiles.Count -gt 0) {
+                    $engineUsed = "CorelDRAW ($($selected.ProgId) IDispatch)"
+                }
+            } catch {
+                $inner2 = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+                $lastError = "CorelDRAW IDispatch error: $inner2"
+            } finally {
+                if ($null -ne $doc) { try { $doc.Dirty = $false } catch { }; try { $doc.Close() } catch { } }
+                if ($null -ne $app) {
+                    try { $app.Optimization = $false } catch { }
+                    try { $app.EventsEnabled = $true } catch { }
+                    if (-not $wasRunning) { try { $app.Quit() } catch { } }
+                }
+            }
+        } else {
+            $lastError = "CorelDRAW COM error: $inner"
+        }
     }
 }
 

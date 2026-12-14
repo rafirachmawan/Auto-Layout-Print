@@ -384,6 +384,215 @@ public static class CorelQrHelper {
 }
 "@
 
+function Get-CorelIdispatchApp([string]$progId, [bool]$wasRunning) {
+    if ($wasRunning) {
+        try { return [Runtime.InteropServices.Marshal]::GetActiveObject($progId) } catch { }
+        try { return [Runtime.InteropServices.Marshal]::GetActiveObject("CorelDRAW.Application") } catch { }
+    }
+    try { return (New-Object -ComObject $progId) } catch { return (New-Object -ComObject "CorelDRAW.Application") }
+}
+
+function Find-ShapeIdispatch($page, [int]$staticId) {
+    if ($staticId -le 0) { return $null }
+    $cnt = [int]$page.Shapes.Count
+    for ($i = 1; $i -le $cnt; $i++) {
+        $sh = $page.Shapes.Item($i)
+        if ([int]$sh.StaticID -eq $staticId) { return $sh }
+    }
+    return $null
+}
+
+function Find-SubShapeIdispatch($parent, [int]$staticId, [int]$depth) {
+    if ($null -eq $parent -or $staticId -le 0 -or $depth -gt 8) { return $null }
+    if ([int]$parent.StaticID -eq $staticId) { return $parent }
+    try {
+        if ([int]$parent.Type -eq 7 -and $null -ne $parent.Shapes) {
+            $c = [int]$parent.Shapes.Count
+            for ($i = 1; $i -le $c; $i++) {
+                $sub = $parent.Shapes.Item($i)
+                if ([int]$sub.StaticID -eq $staticId) { return $sub }
+                $found = Find-SubShapeIdispatch $sub $staticId ($depth + 1)
+                if ($null -ne $found) { return $found }
+            }
+        }
+    } catch { }
+    return $null
+}
+
+function Collect-QrCandidatesIdispatch($sh, [int]$depth, $outList) {
+    if ($null -eq $sh -or $depth -gt 8) { return }
+    $w = 0.0; $h = 0.0; $shName = ""
+    try {
+        $w = [double]$sh.SizeWidth
+        $h = [double]$sh.SizeHeight
+    } catch { return }
+    try { $shName = ([string]$sh.Name).ToLowerInvariant() } catch { }
+
+    $nameHint = $shName.Contains("qr") -or $shName.Contains("barcode") -or $shName.Contains("kode")
+    if ($nameHint -or ($w -ge 0.15 -and $h -ge 0.15 -and $w -le 12.0 -and $h -le 12.0)) {
+        $ratio = $w / [math]::Max(0.001, $h)
+        if ($nameHint -or ($ratio -ge 0.5 -and $ratio -le 2.0)) {
+            [void]$outList.Add($sh)
+            $shType = 0
+            try { $shType = [int]$sh.Type } catch { }
+            if ($shType -eq 5) { return }
+            if ($shType -eq 7 -and $w -le 4.5 -and $h -le 4.5) {
+                try { if ([int]$sh.Shapes.Count -gt 25) { return } } catch { }
+            }
+        }
+    }
+
+    try {
+        if ([int]$sh.Type -eq 7 -and $null -ne $sh.Shapes) {
+            $c = [int]$sh.Shapes.Count
+            for ($i = 1; $i -le $c; $i++) {
+                Collect-QrCandidatesIdispatch $sh.Shapes.Item($i) ($depth + 1) $outList
+            }
+        }
+    } catch { }
+
+    try {
+        if ($null -ne $sh.PowerClip -and $null -ne $sh.PowerClip.Shapes) {
+            $pc = [int]$sh.PowerClip.Shapes.Count
+            for ($i = 1; $i -le $pc; $i++) {
+                Collect-QrCandidatesIdispatch $sh.PowerClip.Shapes.Item($i) ($depth + 1) $outList
+            }
+        }
+    } catch { }
+}
+
+function Invoke-QrIdispatch([string]$mode, [string]$progId, [string]$inputPath, [string]$outDir, $parsedTargets, [bool]$wasRunning) {
+    $app = $null; $doc = $null
+    try {
+        $app = Get-CorelIdispatchApp $progId $wasRunning
+        if ($null -eq $app) { throw "Gagal menginisialisasi CorelDRAW (IDispatch)." }
+        if (-not $wasRunning) { try { $app.Visible = $false } catch { } }
+        try { $app.Optimization = $true } catch { }
+        try { $app.EventsEnabled = $false } catch { }
+
+        $doc = $app.OpenDocument($inputPath, 0)
+        if (-not $wasRunning) { try { $app.Visible = $false } catch { } }
+        if ($null -eq $doc) { throw "CorelDRAW gagal membuka file .cdr." }
+        try { $doc.Unit = 4 } catch { } # cdrCentimeter
+
+        if ($mode -eq "scan") {
+            $items = @()
+            $pCount = [int]$doc.Pages.Count
+            for ($pIdx = 1; $pIdx -le $pCount; $pIdx++) {
+                $page = $doc.Pages.Item($pIdx)
+                $page.Activate()
+                $sCount = [int]$page.Shapes.Count
+                for ($sIdx = 1; $sIdx -le $sCount; $sIdx++) {
+                    $topSh = $page.Shapes.Item($sIdx)
+                    $topId = [int]$topSh.StaticID
+                    $topName = ""
+                    try { $topName = [string]$topSh.Name } catch { }
+                    $cands = New-Object System.Collections.ArrayList
+                    Collect-QrCandidatesIdispatch $topSh 0 $cands
+                    foreach ($cand in $cands) {
+                        $subId = [int]$cand.StaticID
+                        $fileName = "qr_${pIdx}_${topId}_${subId}.png"
+                        $pngPath = Join-Path $outDir $fileName
+                        try {
+                            $doc.ClearSelection()
+                            $cand.CreateSelection()
+                            $opt = $app.CreateStructExportOptions()
+                            $opt.Overwrite = $true
+                            $opt.UseColorProfile = $false
+                            $opt.Transparent = $false
+                            $opt.AntiAliasingType = 0
+                            $opt.ImageType = 4
+                            $opt.SizeX = 280
+                            $opt.SizeY = 280
+                            $pal = $app.CreateStructPaletteOptions()
+$flt = $doc.ExportEx($pngPath, 802, 2, $opt, $pal)
+                            if ($null -ne $flt) { $flt.Finish() }
+                            if ((Test-Path $pngPath) -and (Get-Item $pngPath).Length -gt 0) {
+                                $items += [PSCustomObject]@{
+                                    PageIndex   = $pIdx
+                                    TopStaticId = $topId
+                                    SubStaticId = $subId
+                                    TopName     = $topName
+                                    QrPng       = $fileName
+                                }
+                            }
+                        } catch { }
+                    }
+                }
+            }
+            $doc.ClearSelection()
+            return @{ ok = $true; candidates = @($items) }
+        } else {
+            $rendered = @()
+            $pCount = [int]$doc.Pages.Count
+            foreach ($t in $parsedTargets) {
+                $pIdx = [int]$t.pageIndex
+                if ($pIdx -lt 1 -or $pIdx -gt $pCount) { continue }
+                $page = $doc.Pages.Item($pIdx)
+                $page.Activate()
+                $topId = [int]$t.topStaticId
+                $qrId = if ($t.qrStaticId) { [int]$t.qrStaticId } else { 0 }
+                $topSh = Find-ShapeIdispatch $page $topId
+                if ($null -eq $topSh) { continue }
+                if ($qrId -gt 0 -and $qrId -ne $topId) {
+                    $qrSh = Find-SubShapeIdispatch $topSh $qrId 0
+                    if ($null -ne $qrSh) { try { $qrSh.Delete() } catch { } }
+                }
+                $wCm = [double]$topSh.SizeWidth
+                $hCm = [double]$topSh.SizeHeight
+                if ($wCm -le 0.01 -or $hCm -le 0.01) { continue }
+
+                $dpi = 150
+                $maxDimCm = [math]::Max($wCm, $hCm)
+                if (($maxDimCm / 2.54) * $dpi -gt 2200) {
+                    $dpi = [math]::Max(48, [int][math]::Floor((2200 * 2.54) / $maxDimCm))
+                }
+                $pxW = [math]::Max(16, [int][math]::Round(($wCm / 2.54) * $dpi))
+                $pxH = [math]::Max(16, [int][math]::Round(($hCm / 2.54) * $dpi))
+
+                $pngPath = Join-Path $outDir ([string]$t.outPng)
+                $doc.ClearSelection()
+                $topSh.CreateSelection()
+                $opt = $app.CreateStructExportOptions()
+                $opt.Overwrite = $true
+                $opt.UseColorProfile = $true
+                $opt.Transparent = $true
+                $opt.AntiAliasingType = 1
+                $opt.ImageType = 4
+                $opt.ResolutionX = $dpi
+                $opt.ResolutionY = $dpi
+                $opt.SizeX = $pxW
+                $opt.SizeY = $pxH
+                $pal = $app.CreateStructPaletteOptions()
+$flt = $doc.ExportEx($pngPath, 802, 2, $opt, $pal)
+                if ($null -ne $flt) { $flt.Finish() }
+                if ((Test-Path $pngPath) -and (Get-Item $pngPath).Length -gt 0) {
+                    $rendered += [PSCustomObject]@{
+                        PageIndex   = $pIdx
+                        TopStaticId = $topId
+                        OutPng      = [string]$t.outPng
+                        WidthCm     = [math]::Round($wCm, 2)
+                        HeightCm    = [math]::Round($hCm, 2)
+                        ExportDpi   = $dpi
+                    }
+                }
+            }
+            $doc.ClearSelection()
+            return @{ ok = $true; rendered = @($rendered) }
+        }
+    } finally {
+        if ($null -ne $doc) {
+            try { $doc.Dirty = $false } catch { }
+            try { $doc.Close() } catch { }
+        }
+        if ($null -ne $app) {
+            try { $app.Optimization = $false } catch { }
+            try { $app.EventsEnabled = $true } catch { }
+            if (-not $wasRunning) { try { $app.Quit() } catch { } }
+        }
+    }
+}
+
 try {
     Add-Type -TypeDefinition $csCode -ReferencedAssemblies @($selected.VgDll)
 
@@ -409,6 +618,20 @@ try {
     exit 0
 } catch {
     $inner = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+    if ($inner -match 'E_NOINTERFACE|TYPE_E_CANTLOADLIBRARY|Unable to cast COM object') {
+        try {
+            $rawJson = if ($TargetsPath -and (Test-Path $TargetsPath)) { Get-Content -Raw -Path $TargetsPath } else { "[]" }
+            $rawTargets = $rawJson | ConvertFrom-Json
+            $parsedTargets = if ($rawTargets -is [System.Array]) { $rawTargets } elseif ($null -eq $rawTargets) { @() } else { @($rawTargets) }
+            $fbRes = Invoke-QrIdispatch $Mode $selected.ProgId $InputPath $OutDir $parsedTargets $wasRunning
+            $fbRes | ConvertTo-Json -Depth 5 -Compress
+            exit 0
+        } catch {
+            $inner2 = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+            @{ ok = $false; error = "CorelDRAW QR helper error (IDispatch): $inner2" } | ConvertTo-Json -Compress
+            exit 1
+        }
+    }
     @{ ok = $false; error = "CorelDRAW QR helper error: $inner" } | ConvertTo-Json -Compress
     exit 1
 }

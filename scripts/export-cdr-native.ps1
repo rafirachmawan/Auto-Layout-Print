@@ -435,6 +435,230 @@ public static class CorelNativeCdrExporter {
 }
 "@
 
+function Find-ExportShapeIdispatch($page, [int]$staticId) {
+    if ($staticId -le 0) { return $null }
+    $cnt = [int]$page.Shapes.Count
+    for ($i = 1; $i -le $cnt; $i++) {
+        $sh = $page.Shapes.Item($i)
+        if ([int]$sh.StaticID -eq $staticId) { return $sh }
+    }
+    return $null
+}
+
+function Find-ExportSubShapeIdispatch($parent, [int]$staticId, [int]$depth) {
+    if ($null -eq $parent -or $staticId -le 0 -or $depth -gt 8) { return $null }
+    if ([int]$parent.StaticID -eq $staticId) { return $parent }
+    try {
+        if ([int]$parent.Type -eq 7 -and $null -ne $parent.Shapes) {
+            $c = [int]$parent.Shapes.Count
+            for ($i = 1; $i -le $c; $i++) {
+                $sub = $parent.Shapes.Item($i)
+                if ([int]$sub.StaticID -eq $staticId) { return $sub }
+                $found = Find-ExportSubShapeIdispatch $sub $staticId ($depth + 1)
+                if ($null -ne $found) { return $found }
+            }
+        }
+    } catch { }
+    return $null
+}
+
+function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [double]$totalLengthCm, [bool]$showCutMarks, [bool]$mirrorExport, $placements, [string]$outputPath, [bool]$wasRunning) {
+    $app = $null; $outDoc = $null; $srcDocs = @{}
+    $placedCount = 0
+    try {
+        if ($wasRunning) {
+            try { $app = [Runtime.InteropServices.Marshal]::GetActiveObject($progId) } catch { }
+            if ($null -eq $app) { try { $app = [Runtime.InteropServices.Marshal]::GetActiveObject("CorelDRAW.Application") } catch { } }
+        }
+        if ($null -eq $app) {
+            try { $app = New-Object -ComObject $progId } catch { $app = New-Object -ComObject "CorelDRAW.Application" }
+        }
+        if (-not $wasRunning) { try { $app.Visible = $false } catch { } }
+        try { $app.Optimization = $true } catch { }
+        try { $app.EventsEnabled = $false } catch { }
+
+        $firstCdrPath = $null
+        foreach ($p in $placements) {
+            if ($p.CdrPath -and (Test-Path $p.CdrPath)) { $firstCdrPath = $p.CdrPath; break }
+        }
+
+        $masterShapes = @{}
+        if ($firstCdrPath) {
+            Copy-Item -Path $firstCdrPath -Destination $outputPath -Force
+            $outDoc = $app.OpenDocument($outputPath, 0)
+            if (-not $wasRunning) { try { $app.Visible = $false } catch { } }
+            $outDoc.Unit = 4
+            $outDoc.ReferencePoint = 3
+
+            $neededIds = @{}
+            $remSubMap = @{}
+            $needWhole = $false
+            foreach ($p in $placements) {
+                if ([string]::Equals($p.CdrPath, $firstCdrPath, [StringComparison]::OrdinalIgnoreCase)) {
+                    if ($p.ShapeStaticId -gt 0) {
+                        $neededIds[$p.ShapeStaticId] = $true
+                        if ($p.RemoveSubStaticId -gt 0) { $remSubMap[$p.ShapeStaticId] = $p.RemoveSubStaticId }
+                    } else { $needWhole = $true }
+                }
+            }
+
+            $outPageCount = [int]$outDoc.Pages.Count
+            for ($pIdx = 1; $pIdx -le $outPageCount; $pIdx++) {
+                $pg = $outDoc.Pages.Item($pIdx)
+                $pg.Activate()
+                if ($needWhole -and [int]$pg.Shapes.Count -gt 0) {
+                    $wholeGrp = if ([int]$pg.Shapes.Count -gt 1) { $pg.Shapes.All().Group() } else { $pg.Shapes.Item(1) }
+                    if ($pIdx -gt 1) { $wholeGrp.MoveToLayer($outDoc.Pages.Item(1).ActiveLayer) }
+                    try {
+                        $oa = [double]$wholeGrp.RotationAngle
+                        if ([math]::Abs($oa) -gt 0.05 -and [math]::Abs($oa - 360.0) -gt 0.05) { $wholeGrp.RotationAngle = 0 }
+                    } catch { }
+                    $masterShapes["$firstCdrPath|$pIdx|0"] = $wholeGrp
+                    continue
+                }
+                $toDel = @()
+                $sc = [int]$pg.Shapes.Count
+                for ($sIdx = 1; $sIdx -le $sc; $sIdx++) {
+                    $sh = $pg.Shapes.Item($sIdx)
+                    $sid = [int]$sh.StaticID
+                    if ($neededIds.ContainsKey($sid)) {
+                        if ($pIdx -gt 1) { $sh.MoveToLayer($outDoc.Pages.Item(1).ActiveLayer) }
+                        try {
+                            $oa = [double]$sh.RotationAngle
+                            if ([math]::Abs($oa) -gt 0.05 -and [math]::Abs($oa - 360.0) -gt 0.05) { $sh.RotationAngle = 0 }
+                        } catch { }
+                        if ($remSubMap.ContainsKey($sid)) {
+                            $qrSub = Find-ExportSubShapeIdispatch $sh ([int]$remSubMap[$sid]) 0
+                            if ($null -ne $qrSub) { try { $qrSub.Delete() } catch { } }
+                        }
+                        $masterShapes["$firstCdrPath|$pIdx|$sid"] = $sh
+                    } else { $toDel += $sh }
+                }
+                foreach ($d in $toDel) { try { $d.Delete() } catch { } }
+            }
+            while ([int]$outDoc.Pages.Count -gt 1) {
+                try { $outDoc.Pages.Item([int]$outDoc.Pages.Count).Delete() } catch { break }
+            }
+            $outDoc.Pages.Item(1).Activate()
+        } else {
+            $outDoc = $app.CreateDocument()
+            if (-not $wasRunning) { try { $app.Visible = $false } catch { } }
+            $outDoc.Unit = 4
+            $outDoc.ReferencePoint = 3
+        }
+
+        $outDoc.ActivePage.SetSize($rollWidthCm, $totalLengthCm)
+        $pageLeft = [double]$outDoc.ActivePage.LeftX
+        $pageTop = [double]$outDoc.ActivePage.TopY
+
+        foreach ($kv in $masterShapes.GetEnumerator()) {
+            try { $kv.Value.SetPosition($pageLeft - $rollWidthCm - 100, $pageTop + 100) } catch { }
+        }
+
+        foreach ($item in $placements) {
+            $placedShape = $null
+            $hasCdr = $item.CdrPath -and (Test-Path $item.CdrPath)
+            if ($hasCdr) {
+                $mKey = "$($item.CdrPath)|$($item.PageIndex)|$($item.ShapeStaticId)"
+                if ($masterShapes.ContainsKey($mKey)) {
+                    $outDoc.Activate()
+                    $placedShape = $masterShapes[$mKey].Duplicate(0, 0)
+                } else {
+                    if (-not $srcDocs.ContainsKey($item.CdrPath)) {
+                        $sd = $app.OpenDocument($item.CdrPath, 0)
+                        if (-not $wasRunning) { try { $app.Visible = $false } catch { } }
+                        $sd.Unit = 4
+                        $srcDocs[$item.CdrPath] = $sd
+                    }
+                    $sd = $srcDocs[$item.CdrPath]
+                    $sd.Activate()
+                    $pIdx = [math]::Max(1, [math]::Min([int]$sd.Pages.Count, [int]$item.PageIndex))
+                    $srcPage = $sd.Pages.Item($pIdx)
+                    $srcPage.Activate()
+                    $copied = $false
+                    if ($item.ShapeStaticId -gt 0) {
+                        $target = Find-ExportShapeIdispatch $srcPage $item.ShapeStaticId
+                        if ($null -ne $target) {
+                            if ($item.RemoveSubStaticId -gt 0 -and $item.RemoveSubStaticId -ne $item.ShapeStaticId) {
+                                $qrSub = Find-ExportSubShapeIdispatch $target $item.RemoveSubStaticId 0
+                                if ($null -ne $qrSub) { try { $qrSub.Delete() } catch { } }
+                            }
+                            $target.Copy(); $copied = $true
+                        }
+                    } elseif ([int]$srcPage.Shapes.Count -gt 0) {
+                        $srcPage.Shapes.All().Copy(); $copied = $true
+                    }
+                    if ($copied) {
+                        $outDoc.Activate()
+                        $outDoc.ActiveLayer.Paste()
+                        $sr = $outDoc.SelectionRange
+                        if ($null -ne $sr -and [int]$sr.Count -gt 0) {
+                            $placedShape = if ([int]$sr.Count -gt 1) { $sr.Group() } else { $sr.Item(1) }
+                            try {
+                                $oa = [double]$placedShape.RotationAngle
+                                if ([math]::Abs($oa) -gt 0.05 -and [math]::Abs($oa - 360.0) -gt 0.05) { $placedShape.RotationAngle = 0 }
+                            } catch { }
+                            $clone = $placedShape.Duplicate(0, 0)
+                            $clone.SetPosition($pageLeft - $rollWidthCm - 100, $pageTop + 100)
+                            $masterShapes[$mKey] = $clone
+                        }
+                    }
+                }
+            }
+            if ($null -eq $placedShape -and $item.FallbackPngPath -and (Test-Path $item.FallbackPngPath)) {
+                $outDoc.Activate()
+                $impOpt = $app.CreateStructImportOptions()
+                $outDoc.ActiveLayer.Import($item.FallbackPngPath, 802, $impOpt)
+                $sr = $outDoc.SelectionRange
+                if ($null -ne $sr -and [int]$sr.Count -gt 0) {
+                    $placedShape = if ([int]$sr.Count -gt 1) { $sr.Group() } else { $sr.Item(1) }
+                }
+            }
+            if ($null -eq $placedShape) { continue }
+
+            $outDoc.Activate()
+            $outDoc.ReferencePoint = 3
+            if ([math]::Abs($item.RotationDeg) -gt 0.01) { $placedShape.Rotate(-$item.RotationDeg) }
+            if ($item.AllowResize -and $item.WCm -gt 0.01 -and $item.HCm -gt 0.01) {
+                $cw = [double]$placedShape.SizeWidth; $ch = [double]$placedShape.SizeHeight
+                if ($cw -gt 0.01 -and $ch -gt 0.01 -and ([math]::Abs($cw - $item.WCm) -gt 0.15 -or [math]::Abs($ch - $item.HCm) -gt 0.15)) {
+                    $sc = $item.WCm / $cw
+                    $placedShape.SetSize($cw * $sc, $ch * $sc)
+                }
+            } elseif (-not $hasCdr -and $item.WCm -gt 0.01 -and $item.HCm -gt 0.01) {
+                $placedShape.SetSize($item.WCm, $item.HCm)
+            }
+
+            $leftCm = $pageLeft + $(if ($mirrorExport) { $rollWidthCm - ($item.XCm + $item.WCm) } else { $item.XCm })
+            $topCm = $pageTop - $item.YCm
+            if ($mirrorExport) { $placedShape.Flip(1) }
+            $placedShape.SetPosition($leftCm, $topCm)
+            $placedCount++
+
+            if ($showCutMarks) {
+                $rect = $outDoc.ActiveLayer.CreateRectangle($leftCm, $topCm, $leftCm + $item.WCm, $topCm - $item.HCm)
+                $rect.Fill.ApplyNoFill()
+            }
+        }
+
+        foreach ($kv in $masterShapes.GetEnumerator()) { try { $kv.Value.Delete() } catch { } }
+        $outDoc.ClearSelection()
+        if ($firstCdrPath) { $outDoc.Save() } else { $saOpt = $app.CreateStructSaveAsOptions(); $outDoc.SaveAs($outputPath, $saOpt) }
+        return $placedCount
+    } finally {
+        foreach ($kv in $srcDocs.GetEnumerator()) {
+            try { $kv.Value.Dirty = $false } catch { }
+            try { $kv.Value.Close() } catch { }
+        }
+        if ($null -ne $outDoc) { try { $outDoc.Close() } catch { } }
+        if ($null -ne $app) {
+            try { $app.Optimization = $false } catch { }
+            try { $app.EventsEnabled = $true } catch { }
+            if (-not $wasRunning) { try { $app.Quit() } catch { } } else { try { $app.Refresh() } catch { } }
+        }
+    }
+}
+
 try {
     Add-Type -TypeDefinition $csCode -ReferencedAssemblies $refs
 
@@ -455,16 +679,25 @@ try {
         $placementObjs.Add($obj)
     }
 
-    $count = [CorelNativeCdrExporter]::Export(
-        $selected.ProgId,
-        [double]$manifest.rollWidthCm,
-        [double]$manifest.totalLengthCm,
-        [bool]$manifest.showCutMarks,
-        [bool]$manifest.mirrorExport,
-        $placementObjs.ToArray(),
-        $OutputPath,
-        $wasRunning
-    )
+    try {
+        $count = [CorelNativeCdrExporter]::Export(
+            $selected.ProgId,
+            [double]$manifest.rollWidthCm,
+            [double]$manifest.totalLengthCm,
+            [bool]$manifest.showCutMarks,
+            [bool]$manifest.mirrorExport,
+            $placementObjs.ToArray(),
+            $OutputPath,
+            $wasRunning
+        )
+    } catch {
+        $exMsg = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+        if ($exMsg -match 'E_NOINTERFACE|TYPE_E_CANTLOADLIBRARY|Unable to cast COM object') {
+            $count = Invoke-ExportCdrIdispatch $selected.ProgId ([double]$manifest.rollWidthCm) ([double]$manifest.totalLengthCm) ([bool]$manifest.showCutMarks) ([bool]$manifest.mirrorExport) $placementObjs $OutputPath $wasRunning
+        } else {
+            throw
+        }
+    }
 
     if ((Test-Path $OutputPath) -and (Get-Item $OutputPath).Length -gt 0) {
         @{ ok = $true; placedCount = $count; outputPath = $OutputPath } | ConvertTo-Json -Compress
