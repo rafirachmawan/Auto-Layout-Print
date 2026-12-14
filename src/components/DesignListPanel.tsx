@@ -62,6 +62,7 @@ export function DesignListPanel({
   const [isDragging, setIsDragging] = useState(false);
   const [widthDrafts, setWidthDrafts] = useState<Record<string, string>>({});
   const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
+  const [rollWidthDraft, setRollWidthDraft] = useState<string | null>(null);
   const [rollConfirmed, setRollConfirmed] = useState(false);
   const [openRotateItemId, setOpenRotateItemId] = useState<string | null>(null);
 
@@ -81,6 +82,7 @@ export function DesignListPanel({
   };
 
   const handleRollPresetChange = (preset: RollPreset) => {
+    setRollWidthDraft(null);
     if (preset === '60') {
       onUpdateConfig({ rollPreset: '60', rollWidthCm: 60, sideMarginCm: 1 });
     } else if (preset === '30') {
@@ -93,6 +95,34 @@ export function DesignListPanel({
       onUpdateConfig({ rollPreset: 'custom' });
     }
   };
+
+  const handleRollWidthChange = (raw: string) => {
+    if (raw !== '' && !/^\d*([.,]\d*)?$/.test(raw)) return;
+    setRollWidthDraft(raw);
+    const normalized = raw.replace(',', '.').trim();
+    if (normalized === '' || normalized === '.') return;
+    const parsed = parseFloat(normalized);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      onUpdateConfig({
+        rollWidthCm: Math.min(300, parsed),
+      });
+    }
+  };
+
+  const handleRollWidthBlur = () => {
+    if (rollWidthDraft === null) return;
+    const normalized = rollWidthDraft.replace(',', '.').trim();
+    const parsed = parseFloat(normalized);
+    if (Number.isFinite(parsed)) {
+      onUpdateConfig({
+        rollWidthCm: Math.max(1, Math.min(300, parsed)),
+      });
+    }
+    setRollWidthDraft(null);
+  };
+
+  const rollWidthInputValue =
+    rollWidthDraft !== null ? rollWidthDraft : String(config.rollWidthCm);
 
   return (
     <aside className="flex h-full flex-col overflow-y-auto border-b border-slate-200 bg-slate-50/60 p-3.5 pb-6 space-y-3.5 lg:border-b-0 lg:border-r">
@@ -176,21 +206,13 @@ export function DesignListPanel({
               <div className="mt-2.5 flex items-center gap-2">
                 <div className="relative flex-1">
                   <input
-                    type="number"
-                    min={10}
-                    max={300}
-                    step={1}
-                    value={config.rollWidthCm}
-                    onChange={(e) =>
-                      onUpdateConfig({
-                        rollWidthCm: Math.max(
-                          10,
-                          parseFloat(e.target.value) || 60
-                        ),
-                      })
-                    }
+                    type="text"
+                    inputMode="decimal"
+                    value={rollWidthInputValue}
+                    onChange={(e) => handleRollWidthChange(e.target.value)}
+                    onBlur={handleRollWidthBlur}
                     className="h-8 w-full rounded-md border border-blue-300 bg-white pl-2.5 pr-7 text-xs font-medium tabular-nums text-slate-800 focus:border-blue-500 focus:outline-none"
-                    placeholder="Lebar roll (cm)"
+                    placeholder="Lebar roll (cm, min 1)"
                   />
                   <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
                     cm
@@ -639,19 +661,11 @@ export function DesignListPanel({
               {config.rollPreset === 'custom' && (
                 <div className="relative w-24">
                   <input
-                    type="number"
-                    min={10}
-                    max={200}
-                    step={1}
-                    value={config.rollWidthCm}
-                    onChange={(e) =>
-                      onUpdateConfig({
-                        rollWidthCm: Math.max(
-                          10,
-                          parseFloat(e.target.value) || 60
-                        ),
-                      })
-                    }
+                    type="text"
+                    inputMode="decimal"
+                    value={rollWidthInputValue}
+                    onChange={(e) => handleRollWidthChange(e.target.value)}
+                    onBlur={handleRollWidthBlur}
                     className="h-8 w-full rounded-md border border-slate-300 pl-2.5 pr-7 text-xs tabular-nums text-slate-800 focus:border-blue-500 focus:outline-none"
                     placeholder="60"
                   />
