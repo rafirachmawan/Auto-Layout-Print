@@ -125,8 +125,11 @@ public static class CorelQrHelper {
             try {
                 app = (IVGApplication)Marshal.GetActiveObject(progId);
             } catch {
+                // Previous CorelDRW instance may still be shutting down; wait briefly before creating a new instance
+                System.Threading.Thread.Sleep(1200);
                 Type t = Type.GetTypeFromProgID(progId);
                 app = (IVGApplication)Activator.CreateInstance(t);
+                HideAppWindow(app);
             }
         } else {
             Type t = Type.GetTypeFromProgID(progId);
@@ -164,7 +167,7 @@ public static class CorelQrHelper {
     }
 
     private static void CollectQrCandidates(Shape sh, int pageIdx, int topStaticId, string topName, int depth, List<Shape> outShapes) {
-        if (sh == null || depth > 8) return;
+        if (sh == null || depth > 2 || outShapes.Count >= 8) return;
         double w = 0, h = 0;
         string shName = "";
         try {
@@ -174,38 +177,29 @@ public static class CorelQrHelper {
         try { shName = (sh.Name ?? "").ToLowerInvariant(); } catch { }
 
         bool nameHint = shName.Contains("qr") || shName.Contains("barcode") || shName.Contains("kode");
-        if (nameHint || (w >= 0.15 && h >= 0.15 && w <= 12.0 && h <= 12.0)) {
+        if (depth >= 1 && (nameHint || (w >= 0.4 && h >= 0.4 && w <= 5.5 && h <= 5.5))) {
             double ratio = w / Math.Max(0.001, h);
-            if (nameHint || (ratio >= 0.5 && ratio <= 2.0)) {
-                outShapes.Add(sh);
-                if (sh.Type == cdrShapeType.cdrBitmapShape) {
-                    return;
-                }
-                if (sh.Type == cdrShapeType.cdrGroupShape && w <= 4.5 && h <= 4.5) {
-                    try {
-                        if (sh.Shapes.Count > 25) return;
-                    } catch { }
+            if (nameHint || (ratio >= 0.80 && ratio <= 1.25)) {
+                if (nameHint || sh.Type == cdrShapeType.cdrBitmapShape || sh.Type == cdrShapeType.cdrGroupShape) {
+                    outShapes.Add(sh);
+                    if (sh.Type == cdrShapeType.cdrBitmapShape) return;
+                    if (sh.Type == cdrShapeType.cdrGroupShape) {
+                        try { if (sh.Shapes.Count > 25) return; } catch { }
+                    }
                 }
             }
         }
 
-        try {
-            if (sh.Type == cdrShapeType.cdrGroupShape && sh.Shapes != null) {
-                int c = sh.Shapes.Count;
-                for (int i = 1; i <= c; i++) {
-                    CollectQrCandidates(sh.Shapes[i], pageIdx, topStaticId, topName, depth + 1, outShapes);
+        if (depth < 2) {
+            try {
+                if (sh.Type == cdrShapeType.cdrGroupShape && sh.Shapes != null) {
+                    int c = sh.Shapes.Count;
+                    for (int i = 1; i <= c && outShapes.Count < 8; i++) {
+                        CollectQrCandidates(sh.Shapes[i], pageIdx, topStaticId, topName, depth + 1, outShapes);
+                    }
                 }
-            }
-        } catch { }
-
-        try {
-            if (sh.PowerClip != null && sh.PowerClip.Shapes != null) {
-                int pc = sh.PowerClip.Shapes.Count;
-                for (int i = 1; i <= pc; i++) {
-                    CollectQrCandidates(sh.PowerClip.Shapes[i], pageIdx, topStaticId, topName, depth + 1, outShapes);
-                }
-            }
-        } catch { }
+            } catch { }
+        }
     }
 
     public static QrCandidateInfo[] ScanCandidates(string progId, string inputPath, string outDir, bool wasRunning) {
@@ -388,6 +382,7 @@ function Get-CorelIdispatchApp([string]$progId, [bool]$wasRunning) {
     if ($wasRunning) {
         try { return [Runtime.InteropServices.Marshal]::GetActiveObject($progId) } catch { }
         try { return [Runtime.InteropServices.Marshal]::GetActiveObject("CorelDRAW.Application") } catch { }
+        Start-Sleep -Milliseconds 1200
     }
     try { return (New-Object -ComObject $progId) } catch { return (New-Object -ComObject "CorelDRAW.Application") }
 }
@@ -420,7 +415,7 @@ function Find-SubShapeIdispatch($parent, [int]$staticId, [int]$depth) {
 }
 
 function Collect-QrCandidatesIdispatch($sh, [int]$depth, $outList) {
-    if ($null -eq $sh -or $depth -gt 8) { return }
+    if ($null -eq $sh -or $depth -gt 2 -or $outList.Count -ge 8) { return }
     $w = 0.0; $h = 0.0; $shName = ""
     try {
         $w = [double]$sh.SizeWidth
@@ -428,37 +423,33 @@ function Collect-QrCandidatesIdispatch($sh, [int]$depth, $outList) {
     } catch { return }
     try { $shName = ([string]$sh.Name).ToLowerInvariant() } catch { }
 
+    $shType = 0
+    try { $shType = [int]$sh.Type } catch { }
+
     $nameHint = $shName.Contains("qr") -or $shName.Contains("barcode") -or $shName.Contains("kode")
-    if ($nameHint -or ($w -ge 0.15 -and $h -ge 0.15 -and $w -le 12.0 -and $h -le 12.0)) {
+    if ($depth -ge 1 -and ($nameHint -or ($w -ge 0.4 -and $h -ge 0.4 -and $w -le 5.5 -and $h -le 5.5))) {
         $ratio = $w / [math]::Max(0.001, $h)
-        if ($nameHint -or ($ratio -ge 0.5 -and $ratio -le 2.0)) {
-            [void]$outList.Add($sh)
-            $shType = 0
-            try { $shType = [int]$sh.Type } catch { }
-            if ($shType -eq 5) { return }
-            if ($shType -eq 7 -and $w -le 4.5 -and $h -le 4.5) {
-                try { if ([int]$sh.Shapes.Count -gt 25) { return } } catch { }
+        if ($nameHint -or ($ratio -ge 0.80 -and $ratio -le 1.25)) {
+            if ($nameHint -or $shType -eq 5 -or $shType -eq 7) {
+                [void]$outList.Add($sh)
+                if ($shType -eq 5) { return }
+                if ($shType -eq 7) {
+                    try { if ([int]$sh.Shapes.Count -gt 25) { return } } catch { }
+                }
             }
         }
     }
 
-    try {
-        if ([int]$sh.Type -eq 7 -and $null -ne $sh.Shapes) {
-            $c = [int]$sh.Shapes.Count
-            for ($i = 1; $i -le $c; $i++) {
-                Collect-QrCandidatesIdispatch $sh.Shapes.Item($i) ($depth + 1) $outList
+    if ($depth -lt 2) {
+        try {
+            if ($shType -eq 7 -and $null -ne $sh.Shapes) {
+                $c = [int]$sh.Shapes.Count
+                for ($i = 1; $i -le $c -and $outList.Count -lt 8; $i++) {
+                    Collect-QrCandidatesIdispatch $sh.Shapes.Item($i) ($depth + 1) $outList
+                }
             }
-        }
-    } catch { }
-
-    try {
-        if ($null -ne $sh.PowerClip -and $null -ne $sh.PowerClip.Shapes) {
-            $pc = [int]$sh.PowerClip.Shapes.Count
-            for ($i = 1; $i -le $pc; $i++) {
-                Collect-QrCandidatesIdispatch $sh.PowerClip.Shapes.Item($i) ($depth + 1) $outList
-            }
-        }
-    } catch { }
+        } catch { }
+    }
 }
 
 function Invoke-QrIdispatch([string]$mode, [string]$progId, [string]$inputPath, [string]$outDir, $parsedTargets, [bool]$wasRunning) {

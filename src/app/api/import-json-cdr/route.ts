@@ -71,7 +71,7 @@ function decodeQrFromPngBuffer(pngBuf: Buffer): string | null {
   }
 }
 
-async function runQrScript(args: string[]): Promise<Record<string, unknown>> {
+async function runQrScriptOnce(args: string[]): Promise<Record<string, unknown>> {
   const scriptPath = path.join(process.cwd(), 'scripts', 'extract-cdr-qr.ps1');
   let stdout = '';
   let stderr = '';
@@ -110,6 +110,20 @@ async function runQrScript(args: string[]): Promise<Record<string, unknown>> {
     );
   }
   return parsed;
+}
+
+async function runQrScript(args: string[]): Promise<Record<string, unknown>> {
+  try {
+    return await runQrScriptOnce(args);
+  } catch (firstErr) {
+    const msg = firstErr instanceof Error ? firstErr.message : '';
+    // Do not retry deterministic document-open errors (e.g. version mismatch)
+    if (msg.includes('Failed to open document') || msg.includes('tidak ditemukan')) {
+      throw firstErr;
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    return runQrScriptOnce(args);
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -186,14 +200,17 @@ export async function POST(request: NextRequest) {
     }> = [];
     const unmatched: string[] = [];
 
-    let linkIdx = 0;
-    for (const [linkUrl, parts] of byLink.entries()) {
-      linkIdx++;
+    // Download all unique .cdr files in parallel before CorelDRAW processing
+    const linkEntries = Array.from(byLink.entries()).map(([linkUrl, parts], i) => {
       const urlHash = crypto.createHash('sha1').update(linkUrl).digest('hex').slice(0, 16);
       const token = `ajt_${urlHash}`;
       const cdrPath = path.join(cdrCacheDir, `${token}.cdr`);
+      return { linkUrl, parts, token, cdrPath, idx: i + 1 };
+    });
 
-      if (!existsSync(/*turbopackIgnore: true*/ cdrPath)) {
+    await Promise.all(
+      linkEntries.map(async ({ linkUrl, cdrPath }) => {
+        if (existsSync(/*turbopackIgnore: true*/ cdrPath)) return;
         if (/^https?:\/\//i.test(linkUrl)) {
           const dlRes = await fetch(linkUrl);
           if (!dlRes.ok) {
@@ -206,44 +223,79 @@ export async function POST(request: NextRequest) {
         } else {
           throw new Error(`File CDR tidak ditemukan: ${linkUrl}`);
         }
+      })
+    );
+
+    for (const { parts, token, cdrPath, idx: linkIdx } of linkEntries) {
+      if (linkIdx > 1) {
+        // Allow CorelDRAW COM to finish shutting down between consecutive CDR files
+        await new Promise((r) => setTimeout(r, 800));
       }
 
       const workSubDir = path.join(tempDir, `cdr_${linkIdx}`);
       await fs.mkdir(workSubDir, { recursive: true });
 
-      const scanRes = await runQrScript([
-        '-Mode',
-        'scan',
-        '-InputPath',
-        cdrPath,
-        '-OutDir',
-        workSubDir,
-      ]);
-
-      const candidates = Array.isArray(scanRes.candidates)
-        ? (scanRes.candidates as ScanCandidate[])
-        : [];
-
-      // Decode each candidate QR PNG
-      const qrMatchesByCode = new Map<
+      const qrCachePath = path.join(cdrCacheDir, `${token}.qr.json`);
+      let qrMatchesByCode = new Map<
         string,
         { pageIndex: number; topStaticId: number; qrStaticId: number }
       >();
 
-      for (const cand of candidates) {
-        const qrPath = path.join(workSubDir, cand.QrPng);
-        if (!existsSync(/*turbopackIgnore: true*/ qrPath)) continue;
-        const buf = await fs.readFile(qrPath);
-        const decoded = decodeQrFromPngBuffer(buf);
-        if (!decoded) continue;
+      let loadedFromCache = false;
+      if (existsSync(/*turbopackIgnore: true*/ qrCachePath)) {
+        try {
+          const cachedRaw = await fs.readFile(qrCachePath, 'utf8');
+          const cachedEntries = JSON.parse(cachedRaw) as Array<
+            [string, { pageIndex: number; topStaticId: number; qrStaticId: number }]
+          >;
+          if (Array.isArray(cachedEntries) && cachedEntries.length > 0) {
+            qrMatchesByCode = new Map(cachedEntries);
+            loadedFromCache = true;
+          }
+        } catch {
+          // ignore corrupt cache
+        }
+      }
 
-        const key = decoded.toUpperCase();
-        if (!qrMatchesByCode.has(key)) {
-          qrMatchesByCode.set(key, {
-            pageIndex: cand.PageIndex,
-            topStaticId: cand.TopStaticId,
-            qrStaticId: cand.SubStaticId,
-          });
+      if (!loadedFromCache) {
+        const scanRes = await runQrScript([
+          '-Mode',
+          'scan',
+          '-InputPath',
+          cdrPath,
+          '-OutDir',
+          workSubDir,
+        ]);
+
+        const candidates = Array.isArray(scanRes.candidates)
+          ? (scanRes.candidates as ScanCandidate[])
+          : [];
+
+        for (const cand of candidates) {
+          const qrPath = path.join(workSubDir, cand.QrPng);
+          if (!existsSync(/*turbopackIgnore: true*/ qrPath)) continue;
+          const buf = await fs.readFile(qrPath);
+          const decoded = decodeQrFromPngBuffer(buf);
+          if (!decoded) continue;
+
+          const key = decoded.toUpperCase();
+          if (!qrMatchesByCode.has(key)) {
+            qrMatchesByCode.set(key, {
+              pageIndex: cand.PageIndex,
+              topStaticId: cand.TopStaticId,
+              qrStaticId: cand.SubStaticId,
+            });
+          }
+        }
+
+        if (qrMatchesByCode.size > 0) {
+          await fs
+            .writeFile(
+              qrCachePath,
+              JSON.stringify(Array.from(qrMatchesByCode.entries())),
+              'utf8'
+            )
+            .catch(() => {});
         }
       }
 
@@ -281,6 +333,11 @@ export async function POST(request: NextRequest) {
 
       const targetsPath = path.join(workSubDir, 'targets.json');
       await fs.writeFile(targetsPath, JSON.stringify(targetsPayload), 'utf8');
+
+      if (!loadedFromCache) {
+        // Allow CorelDRAW COM to finish closing from scan before starting render
+        await new Promise((r) => setTimeout(r, 600));
+      }
 
       const renderRes = await runQrScript([
         '-Mode',
