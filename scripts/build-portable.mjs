@@ -142,11 +142,14 @@ fs.rmSync(outExePath, { force: true });
 
 if (rarExe && sfxPath) {
   const sfxCommentPath = path.join(root, '.next', 'sfx-comment.txt');
+  const preCleanCmd =
+    'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "Get-CimInstance Win32_Process -Filter \\"Name=\'node.exe\'\\" | Where-Object { $_.ExecutablePath -like \'*AutoGangSheet*\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 300; Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA \'AutoGangSheet\\.next\') -ErrorAction SilentlyContinue"';
   const commentLines = [
     'Path=%LOCALAPPDATA%\\AutoGangSheet',
     'Overwrite=1',
     'Silent=2',
     'Title=Auto Gang Sheet Builder',
+    `Presetup=${preCleanCmd}`,
     'Setup=Jalankan-Auto-Gang-Sheet.bat',
   ].join('\r\n');
   fs.writeFileSync(sfxCommentPath, commentLines, 'utf8');

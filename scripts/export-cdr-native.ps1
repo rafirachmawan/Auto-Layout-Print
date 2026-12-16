@@ -404,8 +404,20 @@ public static class CorelNativeCdrExporter {
             }
 
             outDoc.ClearSelection();
+            try { app.Optimization = false; } catch { }
+            try { app.EventsEnabled = true; } catch { }
             if (firstCdrPath != null) {
-                outDoc.Save();
+                try {
+                    outDoc.Save();
+                } catch {
+                    string tmpSave = outputPath + ".tmp.cdr";
+                    outDoc.SaveAs(tmpSave, null);
+                    try { outDoc.Close(); } catch { }
+                    try { Marshal.ReleaseComObject(outDoc); } catch { }
+                    outDoc = null;
+                    File.Copy(tmpSave, outputPath, true);
+                    try { File.Delete(tmpSave); } catch { }
+                }
             } else {
                 outDoc.SaveAs(outputPath, null);
             }
@@ -643,7 +655,24 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
 
         foreach ($kv in $masterShapes.GetEnumerator()) { try { $kv.Value.Delete() } catch { } }
         $outDoc.ClearSelection()
-        if ($firstCdrPath) { $outDoc.Save() } else { $saOpt = $app.CreateStructSaveAsOptions(); $outDoc.SaveAs($outputPath, $saOpt) }
+        try { $app.Optimization = $false } catch { }
+        try { $app.EventsEnabled = $true } catch { }
+        if ($firstCdrPath) {
+            try {
+                $outDoc.Save()
+            } catch {
+                $tmpSave = "$outputPath.tmp.cdr"
+                $saOpt = $app.CreateStructSaveAsOptions()
+                $outDoc.SaveAs($tmpSave, $saOpt)
+                try { $outDoc.Close() } catch { }
+                $outDoc = $null
+                Copy-Item -Path $tmpSave -Destination $outputPath -Force
+                Remove-Item -Path $tmpSave -Force -ErrorAction SilentlyContinue
+            }
+        } else {
+            $saOpt = $app.CreateStructSaveAsOptions()
+            $outDoc.SaveAs($outputPath, $saOpt)
+        }
         return $placedCount
     } finally {
         foreach ($kv in $srcDocs.GetEnumerator()) {
@@ -692,7 +721,7 @@ try {
         )
     } catch {
         $exMsg = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
-        if ($exMsg -match 'E_NOINTERFACE|TYPE_E_CANTLOADLIBRARY|Unable to cast COM object') {
+        if ($exMsg -match 'E_NOINTERFACE|TYPE_E_CANTLOADLIBRARY|Unable to cast COM object|E_UNEXPECTED|Unexpected error') {
             $count = Invoke-ExportCdrIdispatch $selected.ProgId ([double]$manifest.rollWidthCm) ([double]$manifest.totalLengthCm) ([bool]$manifest.showCutMarks) ([bool]$manifest.mirrorExport) $placementObjs $OutputPath $wasRunning
         } else {
             throw
@@ -708,6 +737,7 @@ try {
     }
 } catch {
     $inner = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
-    @{ ok = $false; error = "Export CDR Native error: $inner" } | ConvertTo-Json -Compress
+    $lineNo = $_.InvocationInfo.ScriptLineNumber
+    @{ ok = $false; error = "Export CDR Native error (baris $lineNo): $inner" } | ConvertTo-Json -Compress
     exit 1
 }

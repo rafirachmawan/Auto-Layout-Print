@@ -128,6 +128,21 @@ if (Test-Path $standaloneServer) {
 }
 
 $serverProc = $null
+$logOut = Join-Path $PSScriptRoot "server.log"
+$logErr = Join-Path $PSScriptRoot "server-error.log"
+
+if (Test-PortOpen -Port $port) {
+    try {
+        $conn = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($conn -and $conn.OwningProcess -gt 0) {
+            $procInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $($conn.OwningProcess)" -ErrorAction SilentlyContinue
+            if ($procInfo -and $procInfo.CommandLine -match 'server\.js|AutoGangSheet|Auto-Gang-Sheet') {
+                Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Milliseconds 400
+            }
+        }
+    } catch { }
+}
 
 if (-not (Test-PortOpen -Port $port)) {
     $env:PORT = "$port"
@@ -136,6 +151,8 @@ if (-not (Test-PortOpen -Port $port)) {
     $serverProc = Start-Process -FilePath $nodeExe `
         -ArgumentList $serverArgs `
         -WorkingDirectory $PSScriptRoot `
+        -RedirectStandardOutput $logOut `
+        -RedirectStandardError $logErr `
         -WindowStyle Hidden `
         -PassThru
 
@@ -159,20 +176,25 @@ $chromePaths = @(
 
 $browser = ($chromePaths + $edgePaths) | Where-Object { Test-Path $_ } | Select-Object -First 1
 
+$shouldStopServer = $false
 try {
     if ($browser) {
         $profileDir = Join-Path $env:LOCALAPPDATA "AutoGangSheetProfile"
+        $launchAt = Get-Date
         $browserProc = Start-Process -FilePath $browser `
             -ArgumentList "--app=$url", "--user-data-dir=`"$profileDir`"", "--no-first-run", "--no-default-browser-check" `
             -PassThru
         if ($browserProc) {
             $browserProc.WaitForExit()
+            if (((Get-Date) - $launchAt).TotalSeconds -ge 3) {
+                $shouldStopServer = $true
+            }
         }
     } else {
         Start-Process $url
     }
 } finally {
-    if ($serverProc -and -not $serverProc.HasExited) {
+    if ($shouldStopServer -and $serverProc -and -not $serverProc.HasExited) {
         Stop-Process -Id $serverProc.Id -Force -ErrorAction SilentlyContinue
     }
 }
