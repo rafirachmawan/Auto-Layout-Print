@@ -13,7 +13,11 @@ import { PreviewCanvasPanel } from "@/components/PreviewCanvasPanel";
 import { RegionPickerModal } from "@/components/RegionPickerModal";
 import { useGangSheetWorker } from "@/hooks/useGangSheetWorker";
 import { readPngEmbeddedDpi, rotatePngBlobByAngle } from "@/lib/autoTrim";
-import { exportCdrNativeCmyk, exportPdf1To1 } from "@/lib/exporters";
+import {
+  exportCdrNativeCmyk,
+  exportPdf1To1,
+  exportPreviewOverviewPng,
+} from "@/lib/exporters";
 import {
   computeCroppedPdfBoxPt,
   computePdfCropBoxPt,
@@ -93,6 +97,7 @@ export default function HomePage() {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isExportingCdr, setIsExportingCdr] = useState(false);
+  const [isExportingPreview, setIsExportingPreview] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [regionPickerItem, setRegionPickerItem] = useState<DesignItem | null>(
     null,
@@ -1190,6 +1195,23 @@ export default function HomePage() {
     }
   }, [items, config, result]);
 
+  const handleExportPreview = useCallback(
+    async (darkBg: boolean) => {
+      setExportError(null);
+      setIsExportingPreview(true);
+      try {
+        await exportPreviewOverviewPng(items, config, result, darkBg);
+      } catch (err) {
+        setExportError(
+          err instanceof Error ? err.message : "Gagal mengekspor gambar preview.",
+        );
+      } finally {
+        setIsExportingPreview(false);
+      }
+    },
+    [items, config, result],
+  );
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-50 text-slate-900">
       {/* Top Bar */}
@@ -1254,9 +1276,11 @@ export default function HomePage() {
             }
             isExportingPdf={isExportingPdf}
             isExportingCdr={isExportingCdr}
+            isExportingPreview={isExportingPreview}
             exportError={exportError}
             onExportPdf={handleExportPdf}
             onExportCdr={handleExportCdr}
+            onExportPreview={handleExportPreview}
           />
         </div>
       </main>

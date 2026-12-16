@@ -30,8 +30,83 @@ async function cleanupOldExports() {
 }
 
 export async function GET(request: NextRequest) {
-  const token = request.nextUrl.searchParams.get('token') ?? '';
+  const zipPartsRaw = request.nextUrl.searchParams.get('zipParts');
   const rawName = request.nextUrl.searchParams.get('name') ?? 'gangsheet_cmyk.cdr';
+
+  if (zipPartsRaw) {
+    let parts: Array<{ token: string; fileName: string }> = [];
+    try {
+      const parsed = JSON.parse(zipPartsRaw) as unknown;
+      if (Array.isArray(parsed)) {
+        parts = parsed.filter(
+          (p): p is { token: string; fileName: string } =>
+            Boolean(
+              p &&
+                typeof p === 'object' &&
+                typeof (p as { token?: unknown }).token === 'string' &&
+                /^[a-zA-Z0-9_-]+$/.test((p as { token: string }).token)
+            )
+        );
+      }
+    } catch {
+      return NextResponse.json({ error: 'Parameter ZIP tidak valid.' }, { status: 400 });
+    }
+
+    if (parts.length === 0) {
+      return NextResponse.json({ error: 'Daftar file ZIP kosong.' }, { status: 400 });
+    }
+
+    let zipWorkDir: string | null = null;
+    try {
+      zipWorkDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gangsheet-zip-'));
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i];
+        const srcPath = path.join(EXPORT_CACHE_DIR, `${part.token}.cdr`);
+        if (!existsSync(/*turbopackIgnore: true*/ srcPath)) {
+          return NextResponse.json(
+            { error: `File CDR Part ${i + 1} tidak ditemukan atau sudah kedaluwarsa.` },
+            { status: 404 }
+          );
+        }
+        const safePartName = (part.fileName || `part_${i + 1}.cdr`).replace(/[^a-zA-Z0-9._-]+/g, '_');
+        await fs.copyFile(srcPath, path.join(zipWorkDir, safePartName));
+      }
+
+      await fs.mkdir(EXPORT_CACHE_DIR, { recursive: true });
+      const zipToken = `zip_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+      const zipPath = path.join(EXPORT_CACHE_DIR, `${zipToken}.zip`);
+
+      await execFileAsync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          `Compress-Archive -Path "${zipWorkDir.replace(/"/g, '`"')}\\*" -DestinationPath "${zipPath.replace(/"/g, '`"')}" -CompressionLevel Optimal -Force`,
+        ],
+        { timeout: 120_000, windowsHide: true }
+      );
+
+      const stat = await fs.stat(zipPath);
+      const downloadName = rawName.replace(/[^a-zA-Z0-9._-]+/g, '_');
+      const webStream = Readable.toWeb(createReadStream(zipPath)) as ReadableStream;
+      return new NextResponse(webStream, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/zip',
+          'Content-Length': String(stat.size),
+          'Content-Disposition': `attachment; filename="${downloadName}"`,
+        },
+      });
+    } finally {
+      if (zipWorkDir) {
+        await fs.rm(zipWorkDir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+  }
+
+  const token = request.nextUrl.searchParams.get('token') ?? '';
   if (!/^[a-zA-Z0-9_-]+$/.test(token)) {
     return NextResponse.json({ error: 'Token download tidak valid.' }, { status: 400 });
   }
@@ -243,6 +318,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       ok: true,
+      token,
       downloadUrl: `/api/export-cdr?token=${token}&name=${encodeURIComponent(downloadName)}`,
       fileName: downloadName,
     });

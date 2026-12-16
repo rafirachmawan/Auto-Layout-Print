@@ -548,6 +548,8 @@ export async function exportCdrNativeCmyk(
           },
         ];
 
+  const exportedParts: Array<{ token: string; fileName: string }> = [];
+
   for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
     const sheet = sheets[sIdx];
     const partTag = sheets.length > 1 ? `_part${sIdx + 1}` : '';
@@ -629,6 +631,7 @@ export async function exportCdrNativeCmyk(
 
     const data = (await res.json()) as {
       ok?: boolean;
+      token?: string;
       downloadUrl?: string;
       fileName?: string;
       error?: string;
@@ -640,14 +643,250 @@ export async function exportCdrNativeCmyk(
       );
     }
 
+    if (sheets.length === 1) {
+      const a = document.createElement('a');
+      a.href = data.downloadUrl;
+      a.download = data.fileName || fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } else if (data.token) {
+      exportedParts.push({
+        token: data.token,
+        fileName: data.fileName || fileName,
+      });
+    }
+  }
+
+  if (sheets.length > 1 && exportedParts.length > 0) {
+    const zipName = `${safeName}_${config.rollWidthCm}cm_${exportedParts.length}hal_cmyk_1to1${mirrorTag}.zip`;
+    const zipUrl = `/api/export-cdr?zipParts=${encodeURIComponent(
+      JSON.stringify(exportedParts)
+    )}&name=${encodeURIComponent(zipName)}`;
     const a = document.createElement('a');
-    a.href = data.downloadUrl;
-    a.download = data.fileName || fileName;
+    a.href = zipUrl;
+    a.download = zipName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    if (sIdx < sheets.length - 1) {
-      await new Promise((r) => setTimeout(r, 450));
-    }
   }
+}
+
+/**
+ * Exports a lightweight PNG overview of the entire preview workspace
+ * showing ALL canvases side-by-side (for WhatsApp/client preview & archive).
+ */
+export async function exportPreviewOverviewPng(
+  items: DesignItem[],
+  config: GangSheetConfig,
+  result: PackingResult,
+  darkBg = false
+): Promise<void> {
+  if (result.placedItems.length === 0 || result.totalLengthCm <= 0) {
+    throw new Error('Tidak ada desain yang tersusun untuk diekspor.');
+  }
+
+  const sheets =
+    result.sheets && result.sheets.length > 0
+      ? result.sheets
+      : [
+          {
+            sheetIndex: 0,
+            lengthCm: result.totalLengthCm,
+            itemsCount: result.totalItemsPlaced,
+          },
+        ];
+
+  const sheetGapCm = Math.max(8, Math.round(config.rollWidthCm * 0.15));
+  const totalWcm =
+    sheets.length * config.rollWidthCm + (sheets.length - 1) * sheetGapCm;
+  const maxHcm = Math.max(...sheets.map((s) => s.lengthCm), 10);
+
+  const pxPerCm = Math.max(
+    4,
+    Math.min(12, Math.floor(2600 / Math.max(totalWcm, maxHcm)))
+  );
+
+  const sheetW = Math.round(config.rollWidthCm * pxPerCm);
+  const sheetGapPx = Math.round(sheetGapCm * pxPerCm);
+  const padX = 36;
+  const headerH = 52;
+  const labelH = 24;
+  const padBottom = 32;
+
+  const canvasW = Math.max(
+    640,
+    padX * 2 + sheets.length * sheetW + (sheets.length - 1) * sheetGapPx
+  );
+  const canvasH = headerH + labelH + 12 + Math.ceil(maxHcm * pxPerCm) + padBottom;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = canvasW;
+  canvas.height = canvasH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Gagal membuat canvas pratinjau.');
+  }
+
+  // Workspace background
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(0, 0, canvasW, canvasH);
+
+  // Top summary bar
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvasW, headerH);
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, headerH - 0.5);
+  ctx.lineTo(canvasW, headerH - 0.5);
+  ctx.stroke();
+
+  const mirrorNote = config.mirrorExport ? ' • Mirror Aktif' : '';
+  const summaryText = `Roll ${config.rollWidthCm} cm  •  Total Panjang: ${result.totalLengthCm.toFixed(1)} cm (${result.totalLengthMeter.toFixed(2)} m)  •  ${result.totalItemsPlaced} pcs (${sheets.length} Kanvas)  •  Efisiensi: ${result.efficiencyPercent.toFixed(1)}%${mirrorNote}`;
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 14px ui-sans-serif, system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(summaryText, padX, headerH / 2);
+
+  // Load item images once
+  const itemMap = new Map(items.map((i) => [i.id, i]));
+  const loadedImgs = new Map<string, HTMLImageElement>();
+  await Promise.all(
+    items.map(
+      (item) =>
+        new Promise<void>((resolve) => {
+          const img = new Image();
+          img.onload = () => {
+            loadedImgs.set(item.id, img);
+            resolve();
+          };
+          img.onerror = () => resolve();
+          img.src = item.objectUrl;
+        })
+    )
+  );
+
+  const marginPx = config.sideMarginCm * pxPerCm;
+  const topMarginPx = config.topBottomMarginCm * pxPerCm;
+
+  for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
+    const s = sheets[sIdx];
+    const sOriginX = padX + sIdx * (sheetW + sheetGapPx);
+    const sOriginY = headerH + labelH + 10;
+    const sH = Math.round(s.lengthCm * pxPerCm);
+
+    // Label pill above each canvas
+    const label = `Kanvas ${sIdx + 1} (${s.lengthCm.toFixed(1)} cm)`;
+    ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
+    const textW = ctx.measureText(label).width;
+    const pillW = textW + 14;
+    const pillH = 20;
+    const pillY = sOriginY - pillH - 5;
+    ctx.fillStyle = '#2563eb';
+    ctx.fillRect(sOriginX, pillY, pillW, pillH);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, sOriginX + 7, pillY + pillH / 2);
+
+    // Sheet drop shadow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+    ctx.fillRect(sOriginX + 4, sOriginY + 4, sheetW, sH);
+
+    // Sheet background
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(sOriginX, sOriginY, sheetW, sH);
+    ctx.clip();
+
+    ctx.fillStyle = darkBg ? '#1e293b' : '#ffffff';
+    ctx.fillRect(sOriginX, sOriginY, sheetW, sH);
+
+    // Margin box
+    ctx.save();
+    ctx.strokeStyle = 'rgba(14, 165, 233, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(
+      sOriginX + marginPx,
+      sOriginY + topMarginPx,
+      Math.max(0, sheetW - 2 * marginPx),
+      Math.max(0, sH - 2 * topMarginPx)
+    );
+    ctx.restore();
+
+    // Placed items
+    ctx.save();
+    if (config.mirrorExport) {
+      ctx.translate(sOriginX + sheetW, 0);
+      ctx.scale(-1, 1);
+      ctx.translate(-sOriginX, 0);
+    }
+
+    for (const placed of result.placedItems) {
+      if ((placed.sheetIndex ?? 0) !== s.sheetIndex) continue;
+      const item = itemMap.get(placed.itemId);
+      if (!item) continue;
+
+      const x = sOriginX + placed.xCm * pxPerCm;
+      const y = sOriginY + placed.yCm * pxPerCm;
+      const w = placed.wCm * pxPerCm;
+      const h = placed.hCm * pxPerCm;
+      const rot = placed.rotationDeg ?? (placed.rotated ? 90 : 0);
+      const img = loadedImgs.get(placed.itemId);
+
+      if (img) {
+        ctx.save();
+        if (rot === 90) {
+          ctx.translate(x + w, y);
+          ctx.rotate(Math.PI / 2);
+          ctx.drawImage(img, 0, 0, h, w);
+        } else if (rot === 180) {
+          ctx.translate(x + w, y + h);
+          ctx.rotate(Math.PI);
+          ctx.drawImage(img, 0, 0, w, h);
+        } else if (rot === 270) {
+          ctx.translate(x, y + h);
+          ctx.rotate(-Math.PI / 2);
+          ctx.drawImage(img, 0, 0, h, w);
+        } else {
+          ctx.drawImage(img, x, y, w, h);
+        }
+        ctx.restore();
+      }
+
+      if (config.showCutMarks) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(30, 41, 59, 0.75)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(x, y, w, h);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+    ctx.restore();
+
+    // Sheet outer border
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(sOriginX, sOriginY, sheetW, sH);
+  }
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((b) => {
+      if (b) resolve(b);
+      else reject(new Error('Gagal membuat gambar pratinjau PNG.'));
+    }, 'image/png');
+  });
+
+  const safeName = (config.clientName.trim() || 'gangsheet')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .toLowerCase();
+  triggerDownload(
+    blob,
+    `${safeName}_preview_${config.rollWidthCm}cm_${sheets.length}hal.png`
+  );
 }
