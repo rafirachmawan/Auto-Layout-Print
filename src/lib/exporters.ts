@@ -577,13 +577,16 @@ ${defsSection}${contentGroup}
 export async function exportCdrNativeCmyk(
   items: DesignItem[],
   config: GangSheetConfig,
-  result: PackingResult
+  result: PackingResult,
+  customLayoutName?: string
 ): Promise<void> {
   if (result.placedItems.length === 0 || result.totalLengthCm <= 0) {
     throw new Error('Tidak ada desain yang tersusun untuk diekspor.');
   }
 
   const itemMap = new Map(items.map((item) => [item.id, item]));
+  const trimmedLayoutName = customLayoutName?.trim() ?? '';
+  const cleanLayoutFileName = trimmedLayoutName.replace(/[\\/:*?"<>|]+/g, '_');
   const safeName = (config.clientName.trim() || 'gangsheet')
     .replace(/[^a-zA-Z0-9_-]+/g, '_')
     .toLowerCase();
@@ -605,7 +608,9 @@ export async function exportCdrNativeCmyk(
   for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
     const sheet = sheets[sIdx];
     const partTag = sheets.length > 1 ? `_part${sIdx + 1}` : '';
-    const fileName = `${safeName}${partTag}_${config.rollWidthCm}x${Math.ceil(sheet.lengthCm)}cm_cmyk_1to1${mirrorTag}.cdr`;
+    const fileName = cleanLayoutFileName
+      ? `${cleanLayoutFileName}${partTag}.cdr`
+      : `${safeName}${partTag}_${config.rollWidthCm}x${Math.ceil(sheet.lengthCm)}cm_cmyk_1to1${mirrorTag}.cdr`;
 
     const sheetPlaced = result.placedItems.filter(
       (p) => (p.sheetIndex ?? 0) === sheet.sheetIndex
@@ -696,12 +701,12 @@ export async function exportCdrNativeCmyk(
     }
 
     if (sheets.length === 1) {
-      const a = document.createElement('a');
-      a.href = data.downloadUrl;
-      a.download = data.fileName || fileName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      const dlRes = await fetch(data.downloadUrl);
+      if (!dlRes.ok) {
+        throw new Error('Gagal mengunduh file CDR dari server.');
+      }
+      const cdrBlob = await dlRes.blob();
+      triggerDownload(cdrBlob, data.fileName || fileName);
     } else if (data.token) {
       exportedParts.push({
         token: data.token,
@@ -711,16 +716,18 @@ export async function exportCdrNativeCmyk(
   }
 
   if (sheets.length > 1 && exportedParts.length > 0) {
-    const zipName = `${safeName}_${config.rollWidthCm}cm_${exportedParts.length}hal_cmyk_1to1${mirrorTag}.zip`;
+    const zipName = cleanLayoutFileName
+      ? `${cleanLayoutFileName}.zip`
+      : `${safeName}_${config.rollWidthCm}cm_${exportedParts.length}hal_cmyk_1to1${mirrorTag}.zip`;
     const zipUrl = `/api/export-cdr?zipParts=${encodeURIComponent(
       JSON.stringify(exportedParts)
     )}&name=${encodeURIComponent(zipName)}`;
-    const a = document.createElement('a');
-    a.href = zipUrl;
-    a.download = zipName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    const zipRes = await fetch(zipUrl);
+    if (!zipRes.ok) {
+      throw new Error('Gagal mengunduh arsip ZIP CDR dari server.');
+    }
+    const zipBlob = await zipRes.blob();
+    triggerDownload(zipBlob, zipName);
   }
 }
 
@@ -732,7 +739,8 @@ export async function exportPreviewOverviewPng(
   items: DesignItem[],
   config: GangSheetConfig,
   result: PackingResult,
-  darkBg = false
+  darkBg = false,
+  customLayoutName?: string
 ): Promise<void> {
   if (result.placedItems.length === 0 || result.totalLengthCm <= 0) {
     throw new Error('Tidak ada desain yang tersusun untuk diekspor.');
@@ -942,11 +950,40 @@ export async function exportPreviewOverviewPng(
     }, 'image/png');
   });
 
+  const trimmedLayoutName = customLayoutName?.trim() ?? '';
+  const cleanLayoutFileName = trimmedLayoutName.replace(/[\\/:*?"<>|]+/g, '_');
   const safeName = (config.clientName.trim() || 'gangsheet')
     .replace(/[^a-zA-Z0-9_-]+/g, '_')
     .toLowerCase();
   triggerDownload(
     blob,
-    `${safeName}_preview_${config.rollWidthCm}cm_${sheets.length}hal.png`
+    cleanLayoutFileName
+      ? `${cleanLayoutFileName}.png`
+      : `${safeName}_preview_${config.rollWidthCm}cm_${sheets.length}hal.png`
   );
+}
+
+/**
+ * Exports layout metadata JSON (`namaLayout`, `ukuran`, `catatan`)
+ * using `<namaLayout>.json` as the download filename.
+ */
+export function exportLayoutMetadataJson(
+  namaLayout: string,
+  totalLengthCm: number,
+  catatan: string
+): void {
+  const trimmedName = namaLayout.trim();
+  if (!trimmedName) {
+    throw new Error('Nama Layout wajib diisi sebelum download JSON.');
+  }
+  const cleanFileName = trimmedName.replace(/[\\/:*?"<>|]+/g, '_');
+  const payload = {
+    namaLayout: trimmedName,
+    ukuran: totalLengthCm,
+    catatan: catatan.trim(),
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: 'application/json;charset=utf-8',
+  });
+  triggerDownload(blob, `${cleanFileName}.json`);
 }

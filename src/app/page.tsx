@@ -15,6 +15,7 @@ import { useGangSheetWorker } from "@/hooks/useGangSheetWorker";
 import { readPngEmbeddedDpi, rotatePngBlobByAngle } from "@/lib/autoTrim";
 import {
   exportCdrNativeCmyk,
+  exportLayoutMetadataJson,
   exportPdf1To1,
   exportPreviewOverviewPng,
 } from "@/lib/exporters";
@@ -99,6 +100,8 @@ export default function HomePage() {
   const [isExportingCdr, setIsExportingCdr] = useState(false);
   const [isExportingPreview, setIsExportingPreview] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [namaLayout, setNamaLayout] = useState<string>("");
+  const [catatan, setCatatan] = useState<string>("");
   const [regionPickerItem, setRegionPickerItem] = useState<DesignItem | null>(
     null,
   );
@@ -1207,10 +1210,14 @@ export default function HomePage() {
   }, [items, config, result]);
 
   const handleExportCdr = useCallback(async () => {
+    if (!namaLayout.trim()) {
+      setExportError("Nama Layout wajib diisi terlebih dahulu sebelum Download CDR.");
+      return;
+    }
     setExportError(null);
     setIsExportingCdr(true);
     try {
-      await exportCdrNativeCmyk(items, config, result);
+      await exportCdrNativeCmyk(items, config, result, namaLayout);
     } catch (err) {
       setExportError(
         err instanceof Error ? err.message : "Gagal mengekspor CDR CMYK 1:1.",
@@ -1218,14 +1225,35 @@ export default function HomePage() {
     } finally {
       setIsExportingCdr(false);
     }
-  }, [items, config, result]);
+  }, [items, config, result, namaLayout]);
+
+  const handleExportJson = useCallback(() => {
+    if (!namaLayout.trim()) {
+      setExportError("Nama Layout wajib diisi terlebih dahulu sebelum Download JSON.");
+      return;
+    }
+    setExportError(null);
+    try {
+      exportLayoutMetadataJson(namaLayout, result.totalLengthCm, catatan);
+    } catch (err) {
+      setExportError(
+        err instanceof Error ? err.message : "Gagal mengekspor file JSON.",
+      );
+    }
+  }, [namaLayout, result.totalLengthCm, catatan]);
 
   const handleExportPreview = useCallback(
     async (darkBg: boolean) => {
+      if (!namaLayout.trim()) {
+        setExportError(
+          "Nama Layout wajib diisi terlebih dahulu sebelum Download Gambar Preview.",
+        );
+        return;
+      }
       setExportError(null);
       setIsExportingPreview(true);
       try {
-        await exportPreviewOverviewPng(items, config, result, darkBg);
+        await exportPreviewOverviewPng(items, config, result, darkBg, namaLayout);
       } catch (err) {
         setExportError(
           err instanceof Error ? err.message : "Gagal mengekspor gambar preview.",
@@ -1234,7 +1262,7 @@ export default function HomePage() {
         setIsExportingPreview(false);
       }
     },
-    [items, config, result],
+    [items, config, result, namaLayout],
   );
 
   return (
@@ -1283,6 +1311,10 @@ export default function HomePage() {
             onRemoveItem={handleRemoveItem}
             onResetAll={handleResetAll}
             onUpdateConfig={handleUpdateConfig}
+            namaLayout={namaLayout}
+            catatan={catatan}
+            onChangeNamaLayout={setNamaLayout}
+            onChangeCatatan={setCatatan}
           />
         </div>
 
@@ -1303,8 +1335,10 @@ export default function HomePage() {
             isExportingCdr={isExportingCdr}
             isExportingPreview={isExportingPreview}
             exportError={exportError}
+            namaLayout={namaLayout}
             onExportPdf={handleExportPdf}
             onExportCdr={handleExportCdr}
+            onExportJson={handleExportJson}
             onExportPreview={handleExportPreview}
           />
         </div>

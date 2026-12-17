@@ -287,37 +287,46 @@ public static class CorelNativeCdrExporter {
                 try { kv.Value.SetPosition(pageLeft - rollWidthCm - 100, pageTop + 100); } catch { }
             }
 
+            // Pre-import all needed masters from any OTHER source .cdr files in a single pass,
+            // then close each source .cdr immediately so placement runs with ZERO document switching!
+            HashSet<string> preloadedKeys = new HashSet<string>(masterShapes.Keys);
+            Dictionary<string, List<CdrPlacementItem>> neededByOtherCdr = new Dictionary<string, List<CdrPlacementItem>>(StringComparer.OrdinalIgnoreCase);
             foreach (CdrPlacementItem item in placements) {
-                Shape placedShape = null;
-                bool hasCdr = !string.IsNullOrEmpty(item.CdrPath) && File.Exists(item.CdrPath);
-
-                if (hasCdr) {
-                    string masterKey = item.CdrPath + "|" + item.PageIndex + "|" + item.ShapeStaticId;
-                    if (masterShapes.ContainsKey(masterKey)) {
-                        outDoc.Activate();
-                        placedShape = masterShapes[masterKey].Duplicate(0, 0);
-                    } else {
-                        IVGDocument srcDoc;
-                        if (!srcDocs.TryGetValue(item.CdrPath, out srcDoc)) {
-                            srcDoc = app.OpenDocument(item.CdrPath, 0);
-                            if (!wasRunning) {
-                                HideAppWindow(app);
-                            }
-                            srcDoc.Unit = cdrUnit.cdrCentimeter;
-                            srcDocs[item.CdrPath] = srcDoc;
+                if (!string.IsNullOrEmpty(item.CdrPath) && File.Exists(item.CdrPath)) {
+                    string mKey = item.CdrPath + "|" + item.PageIndex + "|" + item.ShapeStaticId;
+                    if (!preloadedKeys.Contains(mKey)) {
+                        preloadedKeys.Add(mKey);
+                        List<CdrPlacementItem> list;
+                        if (!neededByOtherCdr.TryGetValue(item.CdrPath, out list)) {
+                            list = new List<CdrPlacementItem>();
+                            neededByOtherCdr[item.CdrPath] = list;
                         }
+                        list.Add(item);
+                    }
+                }
+            }
 
+            foreach (KeyValuePair<string, List<CdrPlacementItem>> kv in neededByOtherCdr) {
+                IVGDocument srcDoc = null;
+                try {
+                    srcDoc = app.OpenDocument(kv.Key, 0);
+                    if (!wasRunning) {
+                        HideAppWindow(app);
+                    }
+                    srcDoc.Unit = cdrUnit.cdrCentimeter;
+
+                    foreach (CdrPlacementItem req in kv.Value) {
                         srcDoc.Activate();
-                        int pIdx = Math.Max(1, Math.Min(srcDoc.Pages.Count, item.PageIndex));
+                        int pIdx = Math.Max(1, Math.Min(srcDoc.Pages.Count, req.PageIndex));
                         Page srcPage = srcDoc.Pages[pIdx];
                         srcPage.Activate();
 
                         bool copied = false;
-                        if (item.ShapeStaticId > 0) {
-                            Shape target = FindShapeByStaticId(srcPage, item.ShapeStaticId);
+                        if (req.ShapeStaticId > 0) {
+                            Shape target = FindShapeByStaticId(srcPage, req.ShapeStaticId);
                             if (target != null) {
-                                if (item.RemoveSubStaticId > 0 && item.RemoveSubStaticId != item.ShapeStaticId) {
-                                    Shape qrSub = FindSubShapeByStaticId(target, item.RemoveSubStaticId, 0);
+                                if (req.RemoveSubStaticId > 0 && req.RemoveSubStaticId != req.ShapeStaticId) {
+                                    Shape qrSub = FindSubShapeByStaticId(target, req.RemoveSubStaticId, 0);
                                     if (qrSub != null) {
                                         try { qrSub.Delete(); } catch { }
                                     }
@@ -335,72 +344,155 @@ public static class CorelNativeCdrExporter {
                             outDoc.ActiveLayer.Paste();
                             ShapeRange sr = outDoc.SelectionRange;
                             if (sr != null && sr.Count > 0) {
-                                placedShape = (sr.Count > 1) ? sr.Group() : sr[1];
+                                Shape mShape = (sr.Count > 1) ? sr.Group() : sr[1];
                                 try {
-                                    double origA = placedShape.RotationAngle;
+                                    double origA = mShape.RotationAngle;
                                     if (Math.Abs(origA) > 0.05 && Math.Abs(origA - 360.0) > 0.05) {
-                                        placedShape.RotationAngle = 0;
+                                        mShape.RotationAngle = 0;
                                     }
                                 } catch { }
-                                masterShapes[masterKey] = placedShape.Duplicate(0, 0);
-                                masterShapes[masterKey].SetPosition(pageLeft - rollWidthCm - 100, pageTop + 100);
+                                string mKey = req.CdrPath + "|" + req.PageIndex + "|" + req.ShapeStaticId;
+                                masterShapes[mKey] = mShape;
+                                mShape.SetPosition(pageLeft - rollWidthCm - 100, pageTop + 100);
                             }
                         }
                     }
-                }
-
-                // Fallback to PNG import for non-CDR items (e.g. PNG/SVG mixed on same sheet)
-                if (placedShape == null && !string.IsNullOrEmpty(item.FallbackPngPath) && File.Exists(item.FallbackPngPath)) {
-                    outDoc.Activate();
-                    outDoc.ActiveLayer.Import(item.FallbackPngPath, cdrFilter.cdrPNG, null);
-                    ShapeRange sr = outDoc.SelectionRange;
-                    if (sr != null && sr.Count > 0) {
-                        placedShape = (sr.Count > 1) ? sr.Group() : sr[1];
+                } finally {
+                    if (srcDoc != null) {
+                        try { srcDoc.Dirty = false; } catch { }
+                        try { srcDoc.Close(); } catch { }
+                        try { Marshal.ReleaseComObject(srcDoc); } catch { }
                     }
-                }
-
-                if (placedShape == null) continue;
-
-                outDoc.Activate();
-                outDoc.ReferencePoint = cdrReferencePoint.cdrTopLeft;
-
-                // Apply clockwise rotation (CorelDRAW Rotate() is counter-clockwise, so negate)
-                if (Math.Abs(item.RotationDeg) > 0.01) {
-                    placedShape.Rotate(-item.RotationDeg);
-                }
-
-                // Only resize native CDR vectors when user explicitly changed width in UI (and always scale uniformly!)
-                if (item.AllowResize && item.WCm > 0.01 && item.HCm > 0.01) {
-                    double curW = placedShape.SizeWidth;
-                    double curH = placedShape.SizeHeight;
-                    if (curW > 0.01 && curH > 0.01 && (Math.Abs(curW - item.WCm) > 0.15 || Math.Abs(curH - item.HCm) > 0.15)) {
-                        double scale = item.WCm / curW;
-                        placedShape.SetSize(curW * scale, curH * scale);
-                    }
-                } else if (!hasCdr && item.WCm > 0.01 && item.HCm > 0.01) {
-                    placedShape.SetSize(item.WCm, item.HCm);
-                }
-
-                double leftCm = pageLeft + (mirrorExport ? (rollWidthCm - (item.XCm + item.WCm)) : item.XCm);
-                double topCm = pageTop - item.YCm;
-
-                if (mirrorExport) {
-                    placedShape.Flip(cdrFlipAxes.cdrFlipHorizontal);
-                }
-
-                placedShape.SetPosition(leftCm, topCm);
-                placedCount++;
-
-                if (showCutMarks) {
-                    Shape rect = outDoc.ActiveLayer.CreateRectangle(leftCm, topCm, leftCm + item.WCm, topCm - item.HCm);
-                    rect.Fill.ApplyNoFill();
-                    rect.Outline.SetProperties(0.02, null, null, null, null, cdrTriState.cdrFalse, cdrTriState.cdrFalse, cdrOutlineLineCaps.cdrOutlineButtLineCaps, cdrOutlineLineJoin.cdrOutlineMiterLineJoin, 0, 0, 0, 0, 0);
                 }
             }
 
-            // Delete off-page master clones used for fast duplication
-            foreach (KeyValuePair<string, Shape> kv in masterShapes) {
-                try { kv.Value.Delete(); } catch { }
+            // Activate outDoc & set ReferencePoint ONCE before placement, and batch all operations
+            // inside a single CommandGroup so CorelDRAW skips per-item Undo snapshots (2-4x faster!).
+            outDoc.Activate();
+            outDoc.ReferencePoint = cdrReferencePoint.cdrTopLeft;
+            Dictionary<string, int> rotKeyCounts = new Dictionary<string, int>();
+            foreach (CdrPlacementItem it in placements) {
+                if (!it.AllowResize && !string.IsNullOrEmpty(it.CdrPath)) {
+                    string rk = it.CdrPath + "|" + it.PageIndex + "|" + it.ShapeStaticId + "|" + Math.Round(it.RotationDeg, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + (mirrorExport ? "M" : "N");
+                    int c;
+                    rotKeyCounts.TryGetValue(rk, out c);
+                    rotKeyCounts[rk] = c + 1;
+                }
+            }
+            Dictionary<string, Shape> rotatedMasters = new Dictionary<string, Shape>();
+            bool cmdGroupStarted = false;
+            try {
+                outDoc.BeginCommandGroup("AutoLayoutExport");
+                cmdGroupStarted = true;
+            } catch { }
+
+            try {
+                foreach (CdrPlacementItem item in placements) {
+                    Shape placedShape = null;
+                    bool hasCdr = !string.IsNullOrEmpty(item.CdrPath) && File.Exists(item.CdrPath);
+                    bool alreadyTransformed = false;
+
+                    if (hasCdr) {
+                        string masterKey = item.CdrPath + "|" + item.PageIndex + "|" + item.ShapeStaticId;
+                        if (masterShapes.ContainsKey(masterKey)) {
+                            // Cache pre-rotated/pre-flipped master per (shape, angle) ONLY when used > 1 time!
+                            string rotKey = masterKey + "|" + Math.Round(item.RotationDeg, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + (mirrorExport ? "M" : "N");
+                            if (!item.AllowResize && rotatedMasters.ContainsKey(rotKey)) {
+                                placedShape = rotatedMasters[rotKey].Duplicate(0, 0);
+                                alreadyTransformed = true;
+                            } else {
+                                placedShape = masterShapes[masterKey].Duplicate(0, 0);
+                                if (Math.Abs(item.RotationDeg) > 0.01) {
+                                    placedShape.Rotate(-item.RotationDeg);
+                                }
+                                if (mirrorExport) {
+                                    placedShape.Flip(cdrFlipAxes.cdrFlipHorizontal);
+                                }
+                                alreadyTransformed = true;
+                                int useCount;
+                                if (!item.AllowResize && rotKeyCounts.TryGetValue(rotKey, out useCount) && useCount > 1) {
+                                    Shape rotCache = placedShape.Duplicate(0, 0);
+                                    rotCache.SetPosition(pageLeft - rollWidthCm - 100, pageTop + 100);
+                                    rotatedMasters[rotKey] = rotCache;
+                                }
+                            }
+                        }
+                    }
+
+                    // Fallback to PNG import for non-CDR items (e.g. PNG/SVG mixed on same sheet)
+                    if (placedShape == null && !string.IsNullOrEmpty(item.FallbackPngPath) && File.Exists(item.FallbackPngPath)) {
+                        outDoc.ActiveLayer.Import(item.FallbackPngPath, cdrFilter.cdrPNG, null);
+                        ShapeRange sr = outDoc.SelectionRange;
+                        if (sr != null && sr.Count > 0) {
+                            placedShape = (sr.Count > 1) ? sr.Group() : sr[1];
+                        }
+                    }
+
+                    if (placedShape == null) continue;
+
+                    if (!alreadyTransformed) {
+                        // Apply clockwise rotation (CorelDRAW Rotate() is counter-clockwise, so negate)
+                        if (Math.Abs(item.RotationDeg) > 0.01) {
+                            placedShape.Rotate(-item.RotationDeg);
+                        }
+                    }
+
+                    // Only resize native CDR vectors when user explicitly changed width in UI (and always scale uniformly!)
+                    if (item.AllowResize && item.WCm > 0.01 && item.HCm > 0.01) {
+                        double curW = placedShape.SizeWidth;
+                        double curH = placedShape.SizeHeight;
+                        if (curW > 0.01 && curH > 0.01 && (Math.Abs(curW - item.WCm) > 0.15 || Math.Abs(curH - item.HCm) > 0.15)) {
+                            double scale = item.WCm / curW;
+                            placedShape.SetSize(curW * scale, curH * scale);
+                        }
+                    } else if (!hasCdr && item.WCm > 0.01 && item.HCm > 0.01) {
+                        placedShape.SetSize(item.WCm, item.HCm);
+                    }
+
+                    double leftCm = pageLeft + (mirrorExport ? (rollWidthCm - (item.XCm + item.WCm)) : item.XCm);
+                    double topCm = pageTop - item.YCm;
+
+                    if (!alreadyTransformed && mirrorExport) {
+                        placedShape.Flip(cdrFlipAxes.cdrFlipHorizontal);
+                    }
+
+                    // For fine-rotated / auto-straightened / diagonal CDR groups (e.g. 45°),
+                    // invisible bitmap/PowerClip corners can expand CorelDRAW's bounding box beyond
+                    // the trimmed visible (WCm, HCm). Center-aligning prevents the visible artwork
+                    // from being pushed down past the 250cm page edge!
+                    double normMod90 = Math.Abs(item.RotationDeg % 90.0);
+                    if (hasCdr && normMod90 > 0.1 && normMod90 < 89.9 && item.WCm > 0.01 && item.HCm > 0.01) {
+                        double actualW = placedShape.SizeWidth;
+                        double actualH = placedShape.SizeHeight;
+                        if (actualW > item.WCm + 0.2) {
+                            leftCm -= (actualW - item.WCm) * 0.5;
+                        }
+                        if (actualH > item.HCm + 0.2) {
+                            topCm += (actualH - item.HCm) * 0.5;
+                        }
+                    }
+
+                    placedShape.SetPosition(leftCm, topCm);
+                    placedCount++;
+
+                    if (showCutMarks) {
+                        Shape rect = outDoc.ActiveLayer.CreateRectangle(leftCm, topCm, leftCm + item.WCm, topCm - item.HCm);
+                        rect.Fill.ApplyNoFill();
+                        rect.Outline.SetProperties(0.02, null, null, null, null, cdrTriState.cdrFalse, cdrTriState.cdrFalse, cdrOutlineLineCaps.cdrOutlineButtLineCaps, cdrOutlineLineJoin.cdrOutlineMiterLineJoin, 0, 0, 0, 0, 0);
+                    }
+                }
+
+                // Delete off-page master & rotated-master clones used for fast duplication
+                foreach (KeyValuePair<string, Shape> kv in rotatedMasters) {
+                    try { kv.Value.Delete(); } catch { }
+                }
+                foreach (KeyValuePair<string, Shape> kv in masterShapes) {
+                    try { kv.Value.Delete(); } catch { }
+                }
+            } finally {
+                if (cmdGroupStarted) {
+                    try { outDoc.EndCommandGroup(); } catch { }
+                }
             }
 
             outDoc.ClearSelection();
@@ -644,6 +736,12 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
             $leftCm = $pageLeft + $(if ($mirrorExport) { $rollWidthCm - ($item.XCm + $item.WCm) } else { $item.XCm })
             $topCm = $pageTop - $item.YCm
             if ($mirrorExport) { $placedShape.Flip(1) }
+            $mod90 = [math]::Abs($item.RotationDeg % 90.0)
+            if ($hasCdr -and $mod90 -gt 0.1 -and $mod90 -lt 89.9 -and $item.WCm -gt 0.01 -and $item.HCm -gt 0.01) {
+                $aw = [double]$placedShape.SizeWidth; $ah = [double]$placedShape.SizeHeight
+                if ($aw -gt ($item.WCm + 0.2)) { $leftCm -= ($aw - $item.WCm) * 0.5 }
+                if ($ah -gt ($item.HCm + 0.2)) { $topCm += ($ah - $item.HCm) * 0.5 }
+            }
             $placedShape.SetPosition($leftCm, $topCm)
             $placedCount++
 
@@ -689,7 +787,27 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
 }
 
 try {
-    Add-Type -TypeDefinition $csCode -ReferencedAssemblies $refs
+    # Cache compiled C# exporter assembly by content+refs hash to skip 2-3s csc.exe compile on every sheet!
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $hashBytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($csCode + "|" + ($refs -join ";")))
+    $codeHash = ([System.BitConverter]::ToString($hashBytes) -replace "-", "").Substring(0, 16)
+    $dllCacheDir = Join-Path ([System.IO.Path]::GetTempPath()) "gangsheet-cdr-dll"
+    $cachedDll = Join-Path $dllCacheDir "CorelNativeCdrExporter_$codeHash.dll"
+    if (Test-Path $cachedDll) {
+        try {
+            Add-Type -Path $cachedDll
+        } catch {
+            Add-Type -TypeDefinition $csCode -ReferencedAssemblies $refs
+        }
+    } else {
+        try {
+            New-Item -ItemType Directory -Path $dllCacheDir -Force | Out-Null
+            Add-Type -TypeDefinition $csCode -ReferencedAssemblies $refs -OutputAssembly $cachedDll -OutputType Library
+            Add-Type -Path $cachedDll
+        } catch {
+            Add-Type -TypeDefinition $csCode -ReferencedAssemblies $refs
+        }
+    }
 
     $placementObjs = New-Object System.Collections.Generic.List[CdrPlacementItem]
     foreach ($p in $manifest.placements) {

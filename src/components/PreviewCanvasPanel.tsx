@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Download,
+  FileJson,
   ImageDown,
   Layers,
   Loader2,
@@ -24,8 +25,10 @@ interface PreviewCanvasPanelProps {
   isExportingCdr: boolean;
   isExportingPreview: boolean;
   exportError: string | null;
+  namaLayout: string;
   onExportPdf: () => void;
   onExportCdr: () => void;
+  onExportJson: () => void;
   onExportPreview: (darkBg: boolean) => void;
 }
 
@@ -41,8 +44,10 @@ export function PreviewCanvasPanel({
   isExportingCdr,
   isExportingPreview,
   exportError,
+  namaLayout,
   onExportPdf,
   onExportCdr,
+  onExportJson,
   onExportPreview,
 }: PreviewCanvasPanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -681,8 +686,16 @@ export function PreviewCanvasPanel({
           {process.env.NEXT_PUBLIC_ENABLE_COREL_SELECTION !== 'false' && (
             <button
               type="button"
-              disabled={result.totalItemsPlaced === 0 || isExportingCdr}
-              title="Ekspor file .cdr asli (100% warna CMYK, PowerClip & vektor utuh via CorelDRAW lokal)"
+              disabled={
+                result.totalItemsPlaced === 0 ||
+                isExportingCdr ||
+                !namaLayout.trim()
+              }
+              title={
+                !namaLayout.trim()
+                  ? 'Wajib isi Nama Layout di panel kiri terlebih dahulu'
+                  : 'Ekspor file .cdr asli (100% warna CMYK, PowerClip & vektor utuh via CorelDRAW lokal)'
+              }
               onClick={onExportCdr}
               className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
             >
@@ -695,8 +708,31 @@ export function PreviewCanvasPanel({
 
           <button
             type="button"
-            disabled={result.totalItemsPlaced === 0 || isExportingPreview}
-            title="Download gambar preview keseluruhan area kanvas (semua halaman terlihat dalam 1 gambar)"
+            disabled={result.totalItemsPlaced === 0 || !namaLayout.trim()}
+            title={
+              !namaLayout.trim()
+                ? 'Wajib isi Nama Layout di panel kiri terlebih dahulu'
+                : 'Download file JSON berisi namaLayout, ukuran (total panjang cm), dan catatan'
+            }
+            onClick={onExportJson}
+            className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-amber-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+          >
+            <FileJson className="h-4 w-4" />
+            Download JSON
+          </button>
+
+          <button
+            type="button"
+            disabled={
+              result.totalItemsPlaced === 0 ||
+              isExportingPreview ||
+              !namaLayout.trim()
+            }
+            title={
+              !namaLayout.trim()
+                ? 'Wajib isi Nama Layout di panel kiri terlebih dahulu'
+                : 'Download gambar preview keseluruhan area kanvas (semua halaman terlihat dalam 1 gambar)'
+            }
             onClick={() => onExportPreview(darkSheetBg)}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
           >

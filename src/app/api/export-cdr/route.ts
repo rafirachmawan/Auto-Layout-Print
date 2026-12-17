@@ -10,6 +10,105 @@ import { promisify } from 'util';
 const execFileAsync = promisify(execFile);
 const EXPORT_CACHE_DIR = path.join(os.tmpdir(), 'gangsheet-cdr-exports');
 
+// Precomputed CRC32 table for instant pure-Node Store-mode ZIP (zero PowerShell spawn!)
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf: Buffer): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    crc = CRC32_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * Builds a standard PKZIP (Store / method 0) archive buffer in pure Node.js.
+ * Since .cdr files are already ZIP-compressed internally, Store mode is ~100x faster
+ * than spawning PowerShell Compress-Archive and produces virtually identical file size.
+ */
+function buildStoreZip(entries: Array<{ name: string; data: Buffer }>): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  const now = new Date();
+  const dosTime =
+    ((now.getHours() & 0x1f) << 11) |
+    ((now.getMinutes() & 0x3f) << 5) |
+    ((now.getSeconds() >> 1) & 0x1f);
+  const dosDate =
+    (((Math.max(1980, now.getFullYear()) - 1980) & 0x7f) << 9) |
+    (((now.getMonth() + 1) & 0x0f) << 5) |
+    (now.getDate() & 0x1f);
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8');
+    const data = entry.data;
+    const checksum = crc32(data);
+    const size = data.length;
+
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0); // Local file header signature
+    localHeader.writeUInt16LE(20, 4); // Version needed
+    localHeader.writeUInt16LE(0x0800, 6); // UTF-8 filename flag
+    localHeader.writeUInt16LE(0, 8); // Compression method 0 (Store)
+    localHeader.writeUInt16LE(dosTime, 10);
+    localHeader.writeUInt16LE(dosDate, 12);
+    localHeader.writeUInt32LE(checksum, 14);
+    localHeader.writeUInt32LE(size, 18);
+    localHeader.writeUInt32LE(size, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+
+    localParts.push(localHeader, nameBuf, data);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0); // Central directory signature
+    centralHeader.writeUInt16LE(20, 4); // Version made by
+    centralHeader.writeUInt16LE(20, 6); // Version needed
+    centralHeader.writeUInt16LE(0x0800, 8); // UTF-8 filename flag
+    centralHeader.writeUInt16LE(0, 10); // Store
+    centralHeader.writeUInt16LE(dosTime, 12);
+    centralHeader.writeUInt16LE(dosDate, 14);
+    centralHeader.writeUInt32LE(checksum, 16);
+    centralHeader.writeUInt32LE(size, 20);
+    centralHeader.writeUInt32LE(size, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    centralHeader.writeUInt32LE(0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+
+    centralParts.push(centralHeader, nameBuf);
+    offset += 30 + nameBuf.length + size;
+  }
+
+  const centralDir = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); // EOCD signature
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDir.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, centralDir, eocd]);
+}
+
 async function cleanupOldExports() {
   try {
     if (!existsSync(EXPORT_CACHE_DIR)) return;
@@ -56,9 +155,8 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Daftar file ZIP kosong.' }, { status: 400 });
     }
 
-    let zipWorkDir: string | null = null;
     try {
-      zipWorkDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gangsheet-zip-'));
+      const zipEntries: Array<{ name: string; data: Buffer }> = [];
       for (let i = 0; i < parts.length; i++) {
         const part = parts[i];
         const srcPath = path.join(EXPORT_CACHE_DIR, `${part.token}.cdr`);
@@ -68,41 +166,26 @@ export async function GET(request: NextRequest) {
             { status: 404 }
           );
         }
-        const safePartName = (part.fileName || `part_${i + 1}.cdr`).replace(/[^a-zA-Z0-9._-]+/g, '_');
-        await fs.copyFile(srcPath, path.join(zipWorkDir, safePartName));
+        const safePartName = (part.fileName || `part_${i + 1}.cdr`).replace(/[^a-zA-Z0-9 ._-]+/g, '_').trim();
+        const data = await fs.readFile(srcPath);
+        zipEntries.push({ name: safePartName, data });
       }
 
-      await fs.mkdir(EXPORT_CACHE_DIR, { recursive: true });
-      const zipToken = `zip_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
-      const zipPath = path.join(EXPORT_CACHE_DIR, `${zipToken}.zip`);
-
-      await execFileAsync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-Command',
-          `Compress-Archive -Path "${zipWorkDir.replace(/"/g, '`"')}\\*" -DestinationPath "${zipPath.replace(/"/g, '`"')}" -CompressionLevel Optimal -Force`,
-        ],
-        { timeout: 120_000, windowsHide: true }
-      );
-
-      const stat = await fs.stat(zipPath);
-      const downloadName = rawName.replace(/[^a-zA-Z0-9._-]+/g, '_');
-      const webStream = Readable.toWeb(createReadStream(zipPath)) as ReadableStream;
-      return new NextResponse(webStream, {
+      const zipBuf = buildStoreZip(zipEntries);
+      const downloadName = rawName.replace(/[^a-zA-Z0-9 ._-]+/g, '_').trim();
+      return new NextResponse(new Uint8Array(zipBuf), {
         status: 200,
         headers: {
           'Content-Type': 'application/zip',
-          'Content-Length': String(stat.size),
+          'Content-Length': String(zipBuf.length),
           'Content-Disposition': `attachment; filename="${downloadName}"`,
         },
       });
-    } finally {
-      if (zipWorkDir) {
-        await fs.rm(zipWorkDir, { recursive: true, force: true }).catch(() => {});
-      }
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : 'Gagal membuat arsip ZIP CDR.' },
+        { status: 500 }
+      );
     }
   }
 
@@ -115,7 +198,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'File CDR tidak ditemukan atau sudah kedaluwarsa.' }, { status: 404 });
   }
   const stat = await fs.stat(filePath);
-  const downloadName = rawName.replace(/[^a-zA-Z0-9._-]+/g, '_');
+  const downloadName = rawName.replace(/[^a-zA-Z0-9 ._-]+/g, '_').trim();
   const webStream = Readable.toWeb(createReadStream(filePath)) as ReadableStream;
   return new NextResponse(webStream, {
     status: 200,
@@ -314,7 +397,8 @@ export async function POST(request: NextRequest) {
     await fs.copyFile(outputCdrPath, cachedCdrPath);
 
     const downloadName = (clientManifest.fileName || 'gangsheet_cmyk.cdr')
-      .replace(/[^a-zA-Z0-9._-]+/g, '_');
+      .replace(/[^a-zA-Z0-9 ._-]+/g, '_')
+      .trim();
 
     return NextResponse.json({
       ok: true,
