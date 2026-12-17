@@ -6,6 +6,7 @@ import {
   PackableItem,
   PackingResult,
   TrimBox,
+  UltraSearchProfile,
 } from "@/types/gangsheet";
 
 export type WorkerRequest =
@@ -20,6 +21,7 @@ export type WorkerRequest =
       requestId: string;
       items: PackableItem[];
       config: GangSheetConfig;
+      profile?: UltraSearchProfile;
     };
 
 export type WorkerResponse =
@@ -49,7 +51,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 
   try {
     if (msg.type === "PACK") {
-      const result = packGangSheetMulti(msg.items, msg.config);
+      const result = packGangSheetMulti(msg.items, msg.config, msg.profile);
       const response: WorkerResponse = {
         type: "PACK_RESULT",
         requestId: msg.requestId,

@@ -121,6 +121,77 @@ public static class CorelCdrExporter {
         } catch { }
     }
 
+    private static bool IsValidCompletePng(string filePath) {
+        try {
+            FileInfo fi = new FileInfo(filePath);
+            if (!fi.Exists || fi.Length < 64) return false;
+            byte[] b = File.ReadAllBytes(filePath);
+            if (b.Length < 64) return false;
+            if (b[0] != 0x89 || b[1] != 0x50 || b[2] != 0x4E || b[3] != 0x47 ||
+                b[4] != 0x0D || b[5] != 0x0A || b[6] != 0x1A || b[7] != 0x0A) {
+                return false;
+            }
+            int offset = 8;
+            bool hasIdat = false;
+            bool hasIend = false;
+            while (offset + 12 <= b.Length) {
+                int len = (b[offset] << 24) | (b[offset + 1] << 16) | (b[offset + 2] << 8) | b[offset + 3];
+                if (len < 0 || offset + 12 + (long)len > b.Length) return false;
+                if (b[offset + 4] == (byte)'I' && b[offset + 5] == (byte)'D' && b[offset + 6] == (byte)'A' && b[offset + 7] == (byte)'T') {
+                    hasIdat = true;
+                } else if (b[offset + 4] == (byte)'I' && b[offset + 5] == (byte)'E' && b[offset + 6] == (byte)'N' && b[offset + 7] == (byte)'D') {
+                    hasIend = true;
+                }
+                offset += 12 + len;
+            }
+            return hasIdat && hasIend;
+        } catch {
+            return false;
+        }
+    }
+
+    private static bool TryExportPngWithRetry(IVGApplication app, IVGDocument doc, string outPath, cdrExportRange range, int dpi) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            StructExportOptions opt = null;
+            ExportFilter flt = null;
+            try {
+                try { if (File.Exists(outPath)) File.Delete(outPath); } catch { }
+                opt = app.CreateStructExportOptions();
+                opt.ImageType = cdrImageType.cdrRGBColorImage;
+                opt.ResolutionX = dpi;
+                opt.ResolutionY = dpi;
+                opt.SizeX = 0;
+                opt.SizeY = 0;
+                opt.AntiAliasingType = cdrAntiAliasingType.cdrNormalAntiAliasing;
+                opt.Dithered = false;
+                opt.Transparent = true;
+                opt.UseColorProfile = (attempt == 0);
+                opt.Overwrite = true;
+
+                flt = doc.ExportEx(
+                    outPath,
+                    cdrFilter.cdrPNG,
+                    range,
+                    opt,
+                    null
+                );
+                if (flt != null) {
+                    flt.Finish();
+                }
+            } catch {
+            } finally {
+                if (flt != null) { try { Marshal.ReleaseComObject(flt); } catch { } }
+                if (opt != null) { try { Marshal.ReleaseComObject(opt); } catch { } }
+            }
+
+            if (IsValidCompletePng(outPath)) {
+                return true;
+            }
+            try { System.Threading.Thread.Sleep(60); } catch { }
+        }
+        return false;
+    }
+
     private static string TryExportSvg(IVGApplication app, IVGDocument doc, string svgPath, string svgFileName, cdrExportRange range) {
         try {
             StructExportOptions sOpt = app.CreateStructExportOptions();
@@ -284,6 +355,7 @@ public static class CorelCdrExporter {
                                 sh.RotationAngle = 0;
                             }
                         } catch { }
+                        try { doc.ClearSelection(); } catch { }
                         sh.CreateSelection();
 
                         double sw = sh.SizeWidth;
@@ -306,48 +378,19 @@ public static class CorelCdrExporter {
                         string grpOutPath = Path.Combine(outDir, grpTag);
                         string grpSvgPath = Path.Combine(outDir, grpSvgTag);
 
-                        StructExportOptions gOpt = app.CreateStructExportOptions();
-                        gOpt.ImageType = cdrImageType.cdrRGBColorImage;
-                        gOpt.ResolutionX = effDpi;
-                        gOpt.ResolutionY = effDpi;
-                        gOpt.SizeX = 0;
-                        gOpt.SizeY = 0;
-                        gOpt.AntiAliasingType = cdrAntiAliasingType.cdrNormalAntiAliasing;
-                        gOpt.Dithered = false;
-                        gOpt.Transparent = true;
-                        gOpt.UseColorProfile = true;
-                        gOpt.Overwrite = true;
-
-                        ExportFilter gFlt = doc.ExportEx(
-                            grpOutPath,
-                            cdrFilter.cdrPNG,
-                            cdrExportRange.cdrSelection,
-                            gOpt,
-                            null
-                        );
-                        if (gFlt != null) {
-                            gFlt.Finish();
-                        }
-
-                        FileInfo gFi = new FileInfo(grpOutPath);
-                        if (gFi.Exists && gFi.Length > 8) {
-                            byte[] gHdr = new byte[8];
-                            using (FileStream gFs = File.OpenRead(grpOutPath)) {
-                                gFs.Read(gHdr, 0, 8);
-                            }
-                            if (gHdr[0] == 0x89 && gHdr[1] == 0x50 && gHdr[2] == 0x4E && gHdr[3] == 0x47) {
-                                string exportedGrpSvg = TryExportSvg(app, doc, grpSvgPath, grpSvgTag, cdrExportRange.cdrSelection);
-                                results.Add(new ExportedCdrPage {
-                                    FileName = grpTag,
-                                    SvgFileName = exportedGrpSvg,
-                                    WidthCm = Math.Round(sw, 2),
-                                    HeightCm = Math.Round(shH, 2),
-                                    ExportDpi = effDpi,
-                                    PageIndex = i,
-                                    ShapeStaticId = sh.StaticID,
-                                    Groups = new ExportedCdrGroup[0]
-                                });
-                            }
+                        bool pngOk = TryExportPngWithRetry(app, doc, grpOutPath, cdrExportRange.cdrSelection, effDpi);
+                        string exportedGrpSvg = TryExportSvg(app, doc, grpSvgPath, grpSvgTag, cdrExportRange.cdrSelection);
+                        if (pngOk || exportedGrpSvg != null) {
+                            results.Add(new ExportedCdrPage {
+                                FileName = grpTag,
+                                SvgFileName = exportedGrpSvg,
+                                WidthCm = Math.Round(sw, 2),
+                                HeightCm = Math.Round(shH, 2),
+                                ExportDpi = effDpi,
+                                PageIndex = i,
+                                ShapeStaticId = sh.StaticID,
+                                Groups = new ExportedCdrGroup[0]
+                            });
                         }
                     }
                     continue;
@@ -380,40 +423,9 @@ public static class CorelCdrExporter {
                 string outPath = Path.Combine(outDir, fileName);
                 string svgOutPath = Path.Combine(outDir, svgFileName);
 
-                StructExportOptions opt = app.CreateStructExportOptions();
-                opt.ImageType = cdrImageType.cdrRGBColorImage;
-                opt.ResolutionX = effectiveDpi;
-                opt.ResolutionY = effectiveDpi;
-                opt.SizeX = 0;
-                opt.SizeY = 0;
-                opt.AntiAliasingType = cdrAntiAliasingType.cdrNormalAntiAliasing;
-                opt.Dithered = false;
-                opt.Transparent = true;
-                opt.UseColorProfile = true;
-                opt.Overwrite = true;
-
-                ExportFilter flt = doc.ExportEx(
-                    outPath,
-                    cdrFilter.cdrPNG,
-                    cdrExportRange.cdrCurrentPage,
-                    opt,
-                    null
-                );
-                if (flt != null) {
-                    flt.Finish();
-                }
-
-                FileInfo fi = new FileInfo(outPath);
-                if (fi.Exists && fi.Length > 8) {
-                    byte[] hdr = new byte[8];
-                    using (FileStream fs = File.OpenRead(outPath)) {
-                        fs.Read(hdr, 0, 8);
-                    }
-                    bool isPng = hdr[0] == 0x89 && hdr[1] == 0x50 && hdr[2] == 0x4E && hdr[3] == 0x47;
-                    if (!isPng) {
-                        throw new Exception("CorelDRAW menghasilkan output bukan PNG valid.");
-                    }
-                    string exportedPageSvg = TryExportSvg(app, doc, svgOutPath, svgFileName, cdrExportRange.cdrCurrentPage);
+                bool pagePngOk = TryExportPngWithRetry(app, doc, outPath, cdrExportRange.cdrCurrentPage, effectiveDpi);
+                string exportedPageSvg = TryExportSvg(app, doc, svgOutPath, svgFileName, cdrExportRange.cdrCurrentPage);
+                if (pagePngOk || exportedPageSvg != null) {
                     results.Add(new ExportedCdrPage {
                         FileName = fileName,
                         SvgFileName = exportedPageSvg,
@@ -424,6 +436,8 @@ public static class CorelCdrExporter {
                         ShapeStaticId = 0,
                         Groups = pageGroups.ToArray()
                     });
+                } else {
+                    throw new Exception("CorelDRAW menghasilkan output bukan PNG valid.");
                 }
             }
         } finally {

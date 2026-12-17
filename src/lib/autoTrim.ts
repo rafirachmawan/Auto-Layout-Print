@@ -100,7 +100,7 @@ export function computeAlphaMask(
   imgWidth: number,
   trimBox: TrimBox,
   alphaThreshold = 24,
-  maxDim = 128
+  maxDim = 256
 ): AlphaMask {
   const trimmedW = trimBox.maxX - trimBox.minX + 1;
   const trimmedH = trimBox.maxY - trimBox.minY + 1;

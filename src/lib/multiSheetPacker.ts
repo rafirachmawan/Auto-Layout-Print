@@ -6,6 +6,7 @@ import {
   PackingResult,
   PlacedItem,
   SheetSummary,
+  UltraSearchProfile,
 } from '@/types/gangsheet';
 
 const EPS = 1e-6;
@@ -16,12 +17,14 @@ const EPS = 1e-6;
  */
 export function packGangSheetMulti(
   items: PackableItem[],
-  config: GangSheetConfig
+  config: GangSheetConfig,
+  profile?: UltraSearchProfile,
 ): PackingResult {
   const startTime = performance.now();
   const singlePack =
     config.packingMode === 'shape' || config.packingMode === 'ultra'
-      ? packGangSheetTrueShape
+      ? (its: PackableItem[], cfg: GangSheetConfig) =>
+          packGangSheetTrueShape(its, cfg, profile)
       : packGangSheet;
 
   const maxLen = config.maxSheetLengthCm;

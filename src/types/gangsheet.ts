@@ -2,7 +2,23 @@ export type RollPreset = '60' | '30' | '110' | '160' | 'custom';
 
 export type PackingMode = 'rect' | 'shape' | 'ultra';
 
-export type RotationDeg = 0 | 90 | 180 | 270;
+export type UltraStrategyKind =
+  | 'balanced-upright'
+  | 'diagonal-search'
+  | 'free-sa-compact'
+  | 'two-col-interlock'
+  | 'small-first-jostle'
+  | 'random-explore';
+
+export interface UltraSearchProfile {
+  seedIndex: number;
+  strategy: UltraStrategyKind;
+  budgetMs?: number;
+  /** Internal flag to prevent recursive 2-column splitting */
+  isSubColumn?: boolean;
+}
+
+export type RotationDeg = number;
 
 export interface AlphaMask {
   width: number;
@@ -146,6 +162,12 @@ export interface PlacedItem {
   hCm: number;
   rotated: boolean;
   rotationDeg: RotationDeg;
+  /** Unrotated artwork width/height in cm (set when rotationDeg is non-90° diagonal) */
+  origWCm?: number;
+  origHCm?: number;
+  /** Offset from placed (xCm, yCm) tight bbox top-left to the rotated artwork center */
+  centerOffsetXCm?: number;
+  centerOffsetYCm?: number;
 }
 
 export interface SheetSummary {

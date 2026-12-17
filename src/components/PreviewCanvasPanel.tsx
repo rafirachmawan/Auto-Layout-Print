@@ -267,7 +267,15 @@ export function PreviewCanvasPanel({
         const rot = placed.rotationDeg ?? (placed.rotated ? 90 : 0);
         if (img && img.complete && img.naturalWidth > 0) {
           ctx.save();
-          if (rot === 90) {
+          if (rot % 90 !== 0 && placed.origWCm && placed.origHCm) {
+            const cx = x + (placed.centerOffsetXCm ?? placed.wCm / 2) * pxPerCm;
+            const cy = y + (placed.centerOffsetYCm ?? placed.hCm / 2) * pxPerCm;
+            const ow = placed.origWCm * pxPerCm;
+            const oh = placed.origHCm * pxPerCm;
+            ctx.translate(cx, cy);
+            ctx.rotate((rot * Math.PI) / 180);
+            ctx.drawImage(img, -ow / 2, -oh / 2, ow, oh);
+          } else if (rot === 90) {
             ctx.translate(x + w, y);
             ctx.rotate(Math.PI / 2);
             ctx.drawImage(img, 0, 0, h, w);

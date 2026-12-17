@@ -316,7 +316,7 @@ export default function HomePage() {
 
             for (const converted of data.files) {
               if (!converted.base64 && converted.svgText) {
-                // Fast SVG-only path (Inkscape): rasterize preview & extract SVG groups in browser
+                // Fast SVG-only path (Inkscape or CorelDRAW SVG fallback): rasterize preview & extract SVG groups in browser
                 const { pngFile, meta } = await rasterizeSvgToPng(
                   converted.svgText,
                   converted.fileName,
@@ -327,10 +327,22 @@ export default function HomePage() {
                 );
                 pngEntriesToProcess.push({
                   file: pngFile,
-                  preferredWidthCm: meta.widthCm,
+                  sourceDpi: converted.exportDpi,
+                  preferredWidthCm:
+                    converted.widthCm && converted.widthCm > 0
+                      ? converted.widthCm
+                      : meta.widthCm,
+                  preferredHeightCm:
+                    converted.heightCm && converted.heightCm > 0
+                      ? converted.heightCm
+                      : undefined,
                   vectorSvg: converted.svgText,
                   vectorBaseViewBox: meta.viewBox,
-                  rawGroups: svgGroups,
+                  rawGroups:
+                    converted.groups && converted.groups.length > 0
+                      ? converted.groups
+                      : svgGroups,
+                  cdrSource: converted.cdrSource,
                 });
                 continue;
               }
@@ -436,7 +448,20 @@ export default function HomePage() {
           );
 
           try {
-            const trimmed = await trimFile(file);
+            let trimmed: Awaited<ReturnType<typeof trimFile>>;
+            try {
+              trimmed = await trimFile(file);
+            } catch (primaryErr) {
+              if (vectorSvg) {
+                const { pngFile: fallbackPng } = await rasterizeSvgToPng(
+                  vectorSvg,
+                  file.name,
+                );
+                trimmed = await trimFile(fallbackPng);
+              } else {
+                throw primaryErr;
+              }
+            }
             const effectiveDpi =
               sourceDpi && sourceDpi > 0 ? sourceDpi : DEFAULT_DPI;
             const trimRatioW =

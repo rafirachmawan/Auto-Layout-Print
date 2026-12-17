@@ -148,6 +148,34 @@ async function convertViaInkscape(
   };
 }
 
+function isValidCompletePng(buf: Buffer): boolean {
+  if (buf.length < 64) return false;
+  if (
+    buf[0] !== 0x89 ||
+    buf[1] !== 0x50 ||
+    buf[2] !== 0x4e ||
+    buf[3] !== 0x47 ||
+    buf[4] !== 0x0d ||
+    buf[5] !== 0x0a ||
+    buf[6] !== 0x1a ||
+    buf[7] !== 0x0a
+  ) {
+    return false;
+  }
+  let offset = 8;
+  let hasIdat = false;
+  let hasIend = false;
+  while (offset + 12 <= buf.length) {
+    const len = buf.readUInt32BE(offset);
+    if (offset + 12 + len > buf.length) return false;
+    const type = buf.toString("ascii", offset + 4, offset + 8);
+    if (type === "IDAT") hasIdat = true;
+    else if (type === "IEND") hasIend = true;
+    offset += 12 + len;
+  }
+  return hasIdat && hasIend;
+}
+
 export async function POST(request: NextRequest) {
   let tempDir: string | null = null;
 
@@ -305,9 +333,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const convertedFiles = await Promise.all(
+    const rawConverted = await Promise.all(
       parsed.files.map(async (f) => {
-        const pngBuf = await fs.readFile(f.path);
+        let base64: string | undefined;
+        if (f.path) {
+          try {
+            const pngBuf = await fs.readFile(f.path);
+            if (isValidCompletePng(pngBuf)) {
+              base64 = pngBuf.toString("base64");
+            }
+          } catch {
+            base64 = undefined;
+          }
+        }
         let svgText: string | undefined;
         if (f.svgPath) {
           try {
@@ -316,9 +354,10 @@ export async function POST(request: NextRequest) {
             svgText = undefined;
           }
         }
+        if (!base64 && !svgText) return null;
         return {
           fileName: f.fileName,
-          base64: pngBuf.toString("base64"),
+          base64,
           svgText,
           widthCm: f.widthCm,
           heightCm: f.heightCm,
@@ -332,6 +371,16 @@ export async function POST(request: NextRequest) {
         };
       }),
     );
+    const convertedFiles = rawConverted.filter(
+      (item): item is NonNullable<typeof item> => item !== null,
+    );
+
+    if (convertedFiles.length === 0) {
+      return NextResponse.json(
+        { error: "CorelDRAW tidak menghasilkan gambar PNG/SVG yang valid." },
+        { status: 500 },
+      );
+    }
 
     return NextResponse.json({
       engine: parsed.engine ?? "CorelDRAW",

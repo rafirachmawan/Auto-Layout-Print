@@ -83,7 +83,9 @@ export async function exportPdf1To1(
       const item = itemMap.get(placed.itemId);
       if (!item) continue;
 
-      const isFineRotated = (item.manualRotationDeg ?? 0) % 90 !== 0;
+      const rot = placed.rotationDeg ?? (placed.rotated ? 90 : 0);
+      const isFineRotated =
+        (item.manualRotationDeg ?? 0) % 90 !== 0 || rot % 90 !== 0;
       if (item.pdfSource && !isFineRotated) {
         const pageKey = getPdfPageKey(
           item.pdfSource.pdfBytes,
@@ -131,7 +133,8 @@ export async function exportPdf1To1(
       const bottomPt = topPt - hPt;
       const rot = placed.rotationDeg ?? (placed.rotated ? 90 : 0);
 
-      const isFineRotated = (item.manualRotationDeg ?? 0) % 90 !== 0;
+      const isFineRotated =
+        (item.manualRotationDeg ?? 0) % 90 !== 0 || rot % 90 !== 0;
       if (item.pdfSource && !isFineRotated) {
         const pageKey = getPdfPageKey(
           item.pdfSource.pdfBytes,
@@ -203,25 +206,46 @@ export async function exportPdf1To1(
         if (!pdfImg) continue;
 
         const drawOpts =
-          rot === 90
-            ? { x: xPt, y: topPt, width: hPt, height: wPt, rotate: degrees(-90) }
-            : rot === 180
-              ? {
-                  x: xPt + wPt,
-                  y: topPt,
-                  width: wPt,
-                  height: hPt,
-                  rotate: degrees(180),
-                }
-              : rot === 270
+          rot % 90 !== 0 && placed.origWCm && placed.origHCm
+            ? (() => {
+                const owPt = placed.origWCm * CM_TO_PT;
+                const ohPt = placed.origHCm * CM_TO_PT;
+                const cxPt =
+                  xPt + (placed.centerOffsetXCm ?? placed.wCm / 2) * CM_TO_PT;
+                const cyPt =
+                  topPt - (placed.centerOffsetYCm ?? placed.hCm / 2) * CM_TO_PT;
+                const rad = (-rot * Math.PI) / 180;
+                const cos = Math.cos(rad);
+                const sin = Math.sin(rad);
+                const blX = cxPt + (-owPt / 2) * cos - (-ohPt / 2) * sin;
+                const blY = cyPt + (-owPt / 2) * sin + (-ohPt / 2) * cos;
+                return {
+                  x: blX,
+                  y: blY,
+                  width: owPt,
+                  height: ohPt,
+                  rotate: degrees(-rot),
+                };
+              })()
+            : rot === 90
+              ? { x: xPt, y: topPt, width: hPt, height: wPt, rotate: degrees(-90) }
+              : rot === 180
                 ? {
                     x: xPt + wPt,
-                    y: bottomPt,
-                    width: hPt,
-                    height: wPt,
-                    rotate: degrees(90),
+                    y: topPt,
+                    width: wPt,
+                    height: hPt,
+                    rotate: degrees(180),
                   }
-                : { x: xPt, y: bottomPt, width: wPt, height: hPt };
+                : rot === 270
+                  ? {
+                      x: xPt + wPt,
+                      y: bottomPt,
+                      width: hPt,
+                      height: wPt,
+                      rotate: degrees(90),
+                    }
+                  : { x: xPt, y: bottomPt, width: wPt, height: hPt };
 
         page.drawImage(pdfImg, drawOpts);
       }
@@ -315,7 +339,21 @@ export async function exportPng300Dpi(
 
       const rot = placed.rotationDeg ?? (placed.rotated ? 90 : 0);
       ctx.save();
-      if (rot === 90) {
+      if (rot % 90 !== 0 && placed.origWCm && placed.origHCm) {
+        const cxPx = cmToPxAtDpi(
+          placed.xCm + (placed.centerOffsetXCm ?? placed.wCm / 2),
+          300,
+        );
+        const cyPx = cmToPxAtDpi(
+          placed.yCm + (placed.centerOffsetYCm ?? placed.hCm / 2),
+          300,
+        );
+        const owPx = cmToPxAtDpi(placed.origWCm, 300);
+        const ohPx = cmToPxAtDpi(placed.origHCm, 300);
+        ctx.translate(cxPx, cyPx);
+        ctx.rotate((rot * Math.PI) / 180);
+        ctx.drawImage(bmp, -owPx / 2, -ohPx / 2, owPx, ohPx);
+      } else if (rot === 90) {
         ctx.translate(xPx + wPx, yPx);
         ctx.rotate(Math.PI / 2);
         ctx.drawImage(bmp, 0, 0, hPx, wPx);
@@ -444,7 +482,13 @@ export async function exportSvgVector1To1(
     if (vec) {
       const vb = vec.viewBox;
       let transform: string;
-      if (rot === 90) {
+      if (rot % 90 !== 0 && placed.origWCm && placed.origHCm) {
+        const cx = x + (placed.centerOffsetXCm ?? w / 2);
+        const cy = y + (placed.centerOffsetYCm ?? h / 2);
+        const ow = placed.origWCm;
+        const oh = placed.origHCm;
+        transform = `translate(${fmtNum(cx)},${fmtNum(cy)}) rotate(${fmtNum(rot)}) translate(${fmtNum(-ow / 2)},${fmtNum(-oh / 2)}) scale(${fmtNum(ow / vb.w)},${fmtNum(oh / vb.h)}) translate(${fmtNum(-vb.x)},${fmtNum(-vb.y)})`;
+      } else if (rot === 90) {
         transform = `translate(${fmtNum(x + w)},${fmtNum(y)}) rotate(90) scale(${fmtNum(h / vb.w)},${fmtNum(w / vb.h)}) translate(${fmtNum(-vb.x)},${fmtNum(-vb.y)})`;
       } else if (rot === 180) {
         transform = `translate(${fmtNum(x + w)},${fmtNum(y + h)}) rotate(180) scale(${fmtNum(w / vb.w)},${fmtNum(h / vb.h)}) translate(${fmtNum(-vb.x)},${fmtNum(-vb.y)})`;
@@ -457,7 +501,15 @@ export async function exportSvgVector1To1(
     } else {
       const dataUrl = rasterCache.get(placed.itemId);
       if (dataUrl) {
-        if (rot === 90) {
+        if (rot % 90 !== 0 && placed.origWCm && placed.origHCm) {
+          const cx = x + (placed.centerOffsetXCm ?? w / 2);
+          const cy = y + (placed.centerOffsetYCm ?? h / 2);
+          const ow = placed.origWCm;
+          const oh = placed.origHCm;
+          bodyLines.push(
+            `    <g transform="translate(${fmtNum(cx)},${fmtNum(cy)}) rotate(${fmtNum(rot)})"><image x="${fmtNum(-ow / 2)}" y="${fmtNum(-oh / 2)}" width="${fmtNum(ow)}" height="${fmtNum(oh)}" href="${dataUrl}" xlink:href="${dataUrl}" preserveAspectRatio="none" /></g>`
+          );
+        } else if (rot === 90) {
           bodyLines.push(
             `    <g transform="translate(${fmtNum(x + w)},${fmtNum(y)}) rotate(90)"><image x="0" y="0" width="${fmtNum(h)}" height="${fmtNum(w)}" href="${dataUrl}" xlink:href="${dataUrl}" preserveAspectRatio="none" /></g>`
           );
@@ -839,7 +891,15 @@ export async function exportPreviewOverviewPng(
 
       if (img) {
         ctx.save();
-        if (rot === 90) {
+        if (rot % 90 !== 0 && placed.origWCm && placed.origHCm) {
+          const cx = x + (placed.centerOffsetXCm ?? placed.wCm / 2) * pxPerCm;
+          const cy = y + (placed.centerOffsetYCm ?? placed.hCm / 2) * pxPerCm;
+          const ow = placed.origWCm * pxPerCm;
+          const oh = placed.origHCm * pxPerCm;
+          ctx.translate(cx, cy);
+          ctx.rotate((rot * Math.PI) / 180);
+          ctx.drawImage(img, -ow / 2, -oh / 2, ow, oh);
+        } else if (rot === 90) {
           ctx.translate(x + w, y);
           ctx.rotate(Math.PI / 2);
           ctx.drawImage(img, 0, 0, h, w);
