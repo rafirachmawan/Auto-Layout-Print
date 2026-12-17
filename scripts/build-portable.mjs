@@ -95,6 +95,31 @@ if (fs.existsSync(scriptsDir)) {
   }
 }
 
+// 4b. Bundle portable native sparrow.exe (2D irregular nesting engine) so Print PC needs ZERO Rust installation
+const sparrowExeSrc = path.join(
+  root,
+  'tools',
+  'sparrow',
+  'target',
+  'release',
+  'sparrow.exe'
+);
+if (fs.existsSync(sparrowExeSrc)) {
+  const sparrowExeDst = path.join(
+    stageDir,
+    'tools',
+    'sparrow',
+    'target',
+    'release',
+    'sparrow.exe'
+  );
+  fs.mkdirSync(path.dirname(sparrowExeDst), { recursive: true });
+  fs.copyFileSync(sparrowExeSrc, sparrowExeDst);
+  console.log('Menyertakan sparrow.exe ke dalam paket portabel.');
+} else {
+  console.warn('Peringatan: sparrow.exe tidak ditemukan; Mode Ultra akan menggunakan fallback JS worker.');
+}
+
 // 5. Bundle node.exe so target PC needs ZERO Node.js installation
 const nodeExeTarget = path.join(stageDir, 'node.exe');
 fs.copyFileSync(process.execPath, nodeExeTarget);
