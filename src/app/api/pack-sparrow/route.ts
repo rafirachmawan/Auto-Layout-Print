@@ -192,6 +192,11 @@ export async function POST(req: NextRequest) {
     await fs.writeFile(inputPath, JSON.stringify(sparrowInstance), "utf8");
 
     const cpuCount = Math.max(2, Math.min(8, os.cpus().length - 1));
+    // Seed tetap: hasil packing konsisten untuk input yang sama (samakan dengan agent).
+    const sparrowSeed = Math.max(
+      0,
+      Math.round(Number(process.env.SPARROW_SEED ?? 42) || 42),
+    );
     await execFileAsync(
       binPath,
       [
@@ -202,6 +207,8 @@ export async function POST(req: NextRequest) {
         "--workers",
         String(cpuCount),
         "-x",
+        "-s",
+        String(sparrowSeed),
       ],
       {
         cwd: tmpDir,

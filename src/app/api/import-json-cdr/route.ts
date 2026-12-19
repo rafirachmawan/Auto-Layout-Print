@@ -1,14 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { execFile } from 'child_process';
+﻿import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { existsSync, promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
-import { promisify } from 'util';
-import jsQR from 'jsqr';
-import { PNG } from 'pngjs';
-
-const execFileAsync = promisify(execFile);
+import { decodeQrFromPngBuffer, runQrScript } from '@/lib/cdrQrScript';
+import { importAjtPola, type AjtPolaEntry } from '@/lib/ajtContainerImport';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -41,89 +37,43 @@ interface RenderedTarget {
   ExportDpi: number;
 }
 
-function decodeQrFromPngBuffer(pngBuf: Buffer): string | null {
-  try {
-    const parsed = PNG.sync.read(pngBuf);
-    const w = parsed.width;
-    const h = parsed.height;
-    const pad = 20;
-    const pw = w + pad * 2;
-    const ph = h + pad * 2;
-    const padded = new Uint8ClampedArray(pw * ph * 4);
-    padded.fill(255);
+/**
+ * Mengumpulkan entry `pola` dari berbagai bentuk payload:
+ * - `{ pola: [...] }`
+ * - `[{ pola: [...] }]` (file JSON dibungkus array)
+ * - `{ orders: [{ pola: [...] }] }` (pembungkus dari halaman print)
+ */
+function collectPolaEntries(rawBody: unknown): AjtPolaEntry[] {
+  const out: AjtPolaEntry[] = [];
 
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const srcIdx = (y * w + x) * 4;
-        const dstIdx = ((y + pad) * pw + (x + pad)) * 4;
-        const a = parsed.data[srcIdx + 3] / 255;
-        padded[dstIdx] = Math.round(parsed.data[srcIdx] * a + 255 * (1 - a));
-        padded[dstIdx + 1] = Math.round(parsed.data[srcIdx + 1] * a + 255 * (1 - a));
-        padded[dstIdx + 2] = Math.round(parsed.data[srcIdx + 2] * a + 255 * (1 - a));
-        padded[dstIdx + 3] = 255;
-      }
+  const visit = (value: unknown) => {
+    if (!value || typeof value !== 'object') return;
+
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
     }
 
-    const res = jsQR(padded, pw, ph, { inversionAttempts: 'attemptBoth' });
-    return res?.data ? res.data.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-async function runQrScriptOnce(args: string[]): Promise<Record<string, unknown>> {
-  const scriptPath = path.join(process.cwd(), 'scripts', 'extract-cdr-qr.ps1');
-  let stdout = '';
-  let stderr = '';
-  try {
-    const res = await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, ...args],
-      {
-        timeout: 180_000,
-        maxBuffer: 20 * 1024 * 1024,
-        windowsHide: true,
+    const obj = value as Record<string, unknown>;
+    if (Array.isArray(obj.pola)) {
+      for (const entry of obj.pola) {
+        if (!entry || typeof entry !== 'object') continue;
+        const e = entry as Record<string, unknown>;
+        if (typeof e.linkDesign !== 'string' || !e.linkDesign.trim()) continue;
+        out.push({
+          linkDesign: e.linkDesign,
+          ukuran: Array.isArray(e.ukuran) ? e.ukuran.map((s) => String(s)) : [],
+          kodeDesign: typeof e.kodeDesign === 'string' ? e.kodeDesign : '',
+        });
       }
-    );
-    stdout = res.stdout;
-    stderr = res.stderr;
-  } catch (err: unknown) {
-    const execErr = err as { stdout?: string; stderr?: string; message?: string };
-    stdout = execErr.stdout ?? '';
-    stderr = execErr.stderr ?? execErr.message ?? '';
-  }
-
-  const lines = stdout
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const jsonLine = [...lines].reverse().find((l) => l.startsWith('{'));
-  if (!jsonLine) {
-    throw new Error(stderr.trim() || 'Gagal menjalankan script CorelDRAW QR.');
-  }
-  const parsed = JSON.parse(jsonLine) as Record<string, unknown>;
-  if (!parsed.ok) {
-    throw new Error(
-      typeof parsed.error === 'string'
-        ? parsed.error
-        : 'CorelDRAW gagal memproses file .cdr.'
-    );
-  }
-  return parsed;
-}
-
-async function runQrScript(args: string[]): Promise<Record<string, unknown>> {
-  try {
-    return await runQrScriptOnce(args);
-  } catch (firstErr) {
-    const msg = firstErr instanceof Error ? firstErr.message : '';
-    // Do not retry deterministic document-open errors (e.g. version mismatch)
-    if (msg.includes('Failed to open document') || msg.includes('tidak ditemukan')) {
-      throw firstErr;
     }
-    await new Promise((r) => setTimeout(r, 1500));
-    return runQrScriptOnce(args);
-  }
+    if (Array.isArray(obj.orders)) {
+      for (const order of obj.orders) visit(order);
+    }
+  };
+
+  visit(rawBody);
+  return out;
 }
 
 export async function POST(request: NextRequest) {
@@ -139,7 +89,39 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const body = (await request.json()) as { orders?: AjtOrder[] };
+    const body = (await request.json()) as {
+      orders?: AjtOrder[];
+      pola?: unknown;
+    };
+
+    const cdrCacheDir = path.join(os.tmpdir(), 'gangsheet-cdr-cache');
+    await fs.mkdir(cdrCacheDir, { recursive: true });
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gangsheet-json-cdr-'));
+
+    // Jalur baru: JSON AJT (`pola` + `ukuran`) pada master bergrup-QR
+    const polaEntries = collectPolaEntries(body);
+    if (polaEntries.length > 0) {
+      try {
+        const { items, unmatched } = await importAjtPola({
+          entries: polaEntries,
+          cdrCacheDir,
+          tempDir,
+        });
+        return NextResponse.json({ ok: true, items, unmatched });
+      } catch (polarErr) {
+        const message =
+          polarErr instanceof Error ? polarErr.message : 'Gagal memproses pola AJT.';
+        const isUserError =
+          message.includes('tidak ditemukan') ||
+          message.includes('tidak memiliki bagian') ||
+          message.includes('Tidak ada pola');
+        return NextResponse.json(
+          { error: message },
+          { status: isUserError ? 400 : 500 }
+        );
+      }
+    }
+
     const orders = Array.isArray(body?.orders) ? body.orders : [];
     if (orders.length === 0) {
       return NextResponse.json(
@@ -147,10 +129,6 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-
-    const cdrCacheDir = path.join(os.tmpdir(), 'gangsheet-cdr-cache');
-    await fs.mkdir(cdrCacheDir, { recursive: true });
-    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gangsheet-json-cdr-'));
 
     // Group requested parts by linkDesign URL so each .cdr is downloaded & scanned once
     const byLink = new Map<

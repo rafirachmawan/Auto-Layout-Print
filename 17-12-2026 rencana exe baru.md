@@ -92,16 +92,36 @@ Contoh input dasar:
 
 ---
 
-## 4. Poin yang Perlu Disepakati Bersama Tim BE AJT
+## 4. Mekanisme Koneksi & Konfigurasi (Socket.IO)
 
-Sebelum mulai implementasi kode, 3 hal berikut perlu difinalkan bersama programmer BE:
+Koneksi antara **BE AJT** dan **`Auto-Gang-Sheet-Agent.exe`** menggunakan **Socket.IO** (mengikuti pola `printagent` yang sudah berjalan di AJT), sehingga tidak memerlukan *port forwarding* / Cloudflare Tunnel dan aman dari HTTP timeout.
 
-1. **Mekanisme Koneksi AJT ↔ PC Lokal (Windows):**
-   - **Opsi A — Push HTTP POST (Sync / Webhook):** Server AJT mengirim `POST` langsung ke headless `.exe` melalui Cloudflare Tunnel / Tailscale / IP LAN.
-   - **Opsi B — Worker Polling (Async):** Headless `.exe` secara berkala menarik job dari API antrian AJT, lalu mengirim balik hasilnya via `POST` callback. *(Lebih aman dari HTTP timeout karena proses CDR + Sparrow memakan waktu ~15–40 detik).*
-2. **Parameter Lebar Roll & Jarak:**
-   - Apakah lebar roll selalu tetap (misal `180 cm` atau `60 cm`), atau dikirim dari AJT di setiap request (`rollWidthCm`, `gapCm`, `maxSheetLengthCm`)?
-3. **Aturan Pencocokan `"ukuran"` di Dalam File `.cdr`:**
+### 1. Kontrak Event Socket.IO
+- **Namespace:** `/layout-agent` *(terpisah dari `/agent` milik printer label `gudang` agar tidak saling memutus koneksi).*
+- **Autentikasi:** `socket.handshake.auth.token === process.env.AGENT_TOKEN`.
+- **BE AJT → Agent (`job:new`):**  
+  Mengirim `{ jobId, designs, rollWidthCm?, gapCm? }`. Agent langsung membalas ACK `{ accepted: true }` dalam `< 5 detik` lalu memasukkan job ke antrian FIFO.
+- **Agent → BE AJT (`job:status`):**
+  - Saat mulai: `{ jobId, status: "processing" }`
+  - Saat selesai: `{ jobId, status: "done", totalLengthCm, rollWidthCm, totalPieces, computeTimeMs }`
+  - Jika gagal: `{ jobId, status: "failed", message: "..." }`
+
+### 2. Format `.env` Agent (di samping `.exe`)
+```env
+# ===== Koneksi ke BE =====
+BE_URL=https://api-dev.alamjaya.tech
+AGENT_TOKEN=10b7a951835d8700a945ad07407f387dc3efe3749ce02ff73ad6e20cb6da1ca0
+
+# ===== Konfigurasi Default Layout =====
+ROLL_WIDTH_CM=180
+GAP_CM=0
+SPARROW_TIME_SEC=15
+```
+
+### 3. Poin yang Masih Perlu Dikonfirmasi dengan Tim BE AJT
+1. **Parameter Lebar Roll & Jarak:**  
+   Apakah lebar roll selalu tetap (`180 cm` / `60 cm` dari `.env`), atau ikut dikirim dari AJT di setiap payload `job:new` (`rollWidthCm`, `gapCm`)?
+2. **Aturan Pencocokan `"ukuran"` di Dalam File `.cdr`:**
    - Apakah semua objek pola di `.cdr` selalu memiliki QR code yang mengandung kode ukuran (mis. `-M-`, `-L-`, `-XL-`, `-XXL-`) seperti format *Import JSON AJT* saat ini?
    - Jika ukuran yang sama muncul lebih dari sekali (misal `["M", "M", "L"]`), apakah dihitung sebagai `qty = 2` untuk `M` dan `qty = 1` untuk `L`?
    - Bagaimana jika satu `linkDesign` memiliki beberapa bagian untuk 1 ukuran (misal badan depan, belakang, lengan, kupluk ukuran `M`): apakah semuanya otomatis ikut masuk ketika `"M"` diminta?

@@ -7,7 +7,11 @@
     "build": "next build",
     "postbuild": "node scripts/build-portable.mjs",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "agent:build": "node agent/build.mjs",
+    "agent:run": "node agent/dist/agent.js",
+    "agent:cli": "node agent/dist/agent-cli.js",
+    "agent:package": "node agent/build.mjs && node agent/build-portable.mjs"
   },
   "dependencies": {
     "jsqr": "^1.4.0",
@@ -17,7 +21,8 @@
     "pdfjs-dist": "^6.5.438",
     "pngjs": "^7.0.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "socket.io-client": "4.7.5"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
@@ -25,8 +30,10 @@
     "@types/pngjs": "^6.0.5",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "esbuild": "0.24.0",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
+    "socket.io": "4.7.5",
     "tailwindcss": "4.3.3",
     "typescript": "^5"
   }

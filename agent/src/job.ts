@@ -1,0 +1,171 @@
+import path from "node:path";
+import { config } from "./config";
+import { ensureCdr, linkHash, readTree, renderParts, resolveContainers } from "./cdr";
+import { AgentError } from "./errors";
+import { buildPackItem } from "./items";
+import { log } from "./logger";
+import { packWithSparrow } from "./sparrow";
+import type { AjtJobRequest, AjtPolaEntry, NormalizedJob, PackItem } from "./types";
+
+export interface JobSuccess {
+  ok: true;
+  idPermintaanPola: string;
+  /** Angka untuk perencanaan kain: dibulatkan ke atas (+ LENGTH_SAFETY_CM) */
+  totalLengthCm: number;
+  /** Nilai presisi hasil layout, tanpa pembulatan */
+  totalLengthExactCm: number;
+  rollWidthCm: number;
+  totalPieces: number;
+  computeTimeMs: number;
+}
+
+function normalizeSize(value: string): string {
+  return value.trim().toUpperCase();
+}
+
+function toNumber(value: unknown): number | null {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function normalizeJob(raw: AjtJobRequest): NormalizedJob {
+  if (!raw || typeof raw !== "object") {
+    throw new AgentError("INVALID_JSON", "Payload bukan objek JSON.");
+  }
+
+  const lebar = toNumber(raw.lebar ?? raw.rollWidthCm);
+  if (lebar === null || lebar <= 0) {
+    throw new AgentError("INVALID_PAYLOAD", "Field 'lebar' wajib diisi dan lebih dari 0 cm.");
+  }
+
+  const marginX = toNumber(raw.marginX ?? 0);
+  const marginY = toNumber(raw.marginY ?? 0);
+  const gapRaw = toNumber(raw.gapCm ?? 0);
+  if (marginX === null || marginX < 0 || marginY === null || marginY < 0) {
+    throw new AgentError("INVALID_PAYLOAD", "Field 'marginX' dan 'marginY' tidak boleh negatif.");
+  }
+  const gapCm = raw.gapCm === undefined || raw.gapCm === null ? null : gapRaw;
+  if (gapCm !== null && (gapCm === null || gapCm < 0)) {
+    throw new AgentError("INVALID_PAYLOAD", "Field 'gapCm' tidak boleh negatif.");
+  }
+
+  let pola: AjtPolaEntry[] = [];
+  if (Array.isArray(raw.pola)) {
+    pola = raw.pola;
+  } else if (Array.isArray(raw.designs)) {
+    pola = raw.designs;
+  } else if (Array.isArray(raw.orders)) {
+    pola = raw.orders
+      .filter((order) => Array.isArray(order.ukuran))
+      .map((order) => ({
+        linkDesign: String(order.linkDesign ?? ""),
+        ukuran: (order.ukuran ?? []).map(String),
+      }));
+  }
+
+  if (pola.length === 0) {
+    throw new AgentError("INVALID_PAYLOAD", "Field 'pola' kosong atau tidak ada linkDesign.");
+  }
+
+  const normalizedPola: AjtPolaEntry[] = [];
+  for (const entry of pola) {
+    const linkDesign = typeof entry.linkDesign === "string" ? entry.linkDesign.trim() : "";
+    if (!linkDesign) {
+      throw new AgentError("INVALID_PAYLOAD", "Setiap entry 'pola' wajib memiliki 'linkDesign'.");
+    }
+    const sizes = Array.isArray(entry.ukuran)
+      ? entry.ukuran
+          .map((size) => normalizeSize(String(size)))
+          .filter((size) => size.length > 0)
+      : [];
+    if (sizes.length === 0) {
+      throw new AgentError(
+        "INVALID_PAYLOAD",
+        `Entry 'pola' ${linkDesign} tidak memiliki 'ukuran'.`,
+      );
+    }
+    normalizedPola.push({ linkDesign, ukuran: [...new Set(sizes)] });
+  }
+
+  const idPermintaanPola =
+    typeof raw.idPermintaanPola === "string" && raw.idPermintaanPola.trim()
+      ? raw.idPermintaanPola.trim()
+      : `local_${Date.now()}`;
+
+  return { idPermintaanPola, lebar, marginX, marginY, gapCm, pola: normalizedPola };
+}
+
+export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
+  const job = normalizeJob(raw);
+  const started = performance.now();
+
+  log.info("Job diterima", {
+    idPermintaanPola: job.idPermintaanPola,
+    lebar: job.lebar,
+    marginX: job.marginX,
+    marginY: job.marginY,
+    pola: job.pola,
+  });
+
+  const items: PackItem[] = [];
+
+  for (const entry of job.pola) {
+    const hash = linkHash(entry.linkDesign);
+    const workDir = path.join(config.cacheDir, hash);
+
+    const cdrPath = await ensureCdr(entry.linkDesign, config.cacheDir);
+    const nodes = await readTree(cdrPath, workDir);
+    const containers = await resolveContainers(cdrPath, nodes, workDir, entry.ukuran);
+
+    const selected = entry.ukuran.map((size) => {
+      const container = containers.get(size);
+      if (!container) {
+        throw new AgentError("SIZE_NOT_FOUND", `Ukuran ${size} tidak ditemukan.`);
+      }
+      return container;
+    });
+
+    const parts = await renderParts(cdrPath, workDir, selected);
+    for (const part of parts) {
+      items.push(buildPackItem(part));
+    }
+
+    log.info("Bagian siap di-layout", {
+      linkDesign: entry.linkDesign,
+      ukuran: entry.ukuran,
+      parts: parts.length,
+    });
+  }
+
+  if (items.length === 0) {
+    throw new AgentError("EMPTY_PARTS", "Tidak ada bagian yang bisa di-layout.");
+  }
+
+  const outcome = await packWithSparrow(items, {
+    rollWidthCm: job.lebar,
+    sideMarginCm: job.marginX,
+    topBottomMarginCm: job.marginY,
+    gapCm: job.gapCm ?? config.gapCm,
+    allowRotation: config.allowRotation,
+  });
+
+  const exactLengthCm = outcome.totalLengthCm;
+  // Samakan dengan tampilan print: 1 desimal (print menampilkan `toFixed(1)`).
+  const plannedLengthCm =
+    exactLengthCm > 0
+      ? Number((exactLengthCm + config.lengthSafetyCm).toFixed(1))
+      : 0;
+
+  const result: JobSuccess = {
+    ok: true,
+    idPermintaanPola: job.idPermintaanPola,
+    totalLengthCm: plannedLengthCm,
+    totalLengthExactCm: exactLengthCm,
+    rollWidthCm: job.lebar,
+    totalPieces: outcome.totalItemsPlaced,
+    computeTimeMs: Math.round(performance.now() - started),
+  };
+
+  log.info("Job selesai", result);
+  return result;
+}

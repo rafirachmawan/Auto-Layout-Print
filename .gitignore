@@ -46,3 +46,15 @@ next-env.d.ts
 # local sparrow rust build
 /tools/sparrow/
 server*.log
+
+# artefak agent / sparrow di root proyek
+/output/
+/logs/
+
+# layout agent (headless)
+/agent/dist/
+/agent/.stage/
+/agent/cache/
+/agent/logs/
+/agent/agent.lock
+/agent/test/socket-result.json

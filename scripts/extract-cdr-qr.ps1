@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("scan", "render")]
+    [ValidateSet("scan", "render", "tree")]
     [string]$Mode,
     [Parameter(Mandatory = $true)]
     [string]$InputPath,
@@ -105,6 +105,20 @@ public class RenderedTargetResult {
     public int ExportDpi;
 }
 
+public class TreeNodeInfo {
+    public int PageIndex;
+    public int ParentStaticId;
+    public int StaticId;
+    public int Type;
+    public string Name;
+    public double WidthCm;
+    public double HeightCm;
+    public double Xcm;
+    public double Ycm;
+    public int ChildCount;
+    public int Depth;
+}
+
 public static class CorelQrHelper {
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
@@ -145,6 +159,10 @@ public static class CorelQrHelper {
         for (int i = 1; i <= count; i++) {
             Shape sh = page.Shapes[i];
             if (sh.StaticID == staticId) return sh;
+            try {
+                Shape found = FindSubShapeByStaticId(sh, staticId, 0);
+                if (found != null) return found;
+            } catch { }
         }
         return null;
     }
@@ -265,6 +283,71 @@ public static class CorelQrHelper {
             }
             doc.ClearSelection();
             return results.ToArray();
+        } finally {
+            if (doc != null) {
+                try { doc.Dirty = false; } catch { }
+                try { doc.Close(); } catch { }
+                try { Marshal.ReleaseComObject(doc); } catch { }
+            }
+            if (app != null) {
+                try { app.Optimization = false; } catch { }
+                try { app.EventsEnabled = true; } catch { }
+                if (!wasRunning) { try { app.Quit(); } catch { } }
+                try { Marshal.ReleaseComObject(app); } catch { }
+            }
+        }
+    }
+
+    private static void CollectTreeNodes(Shape sh, int pageIdx, int parentId, int depth, List<TreeNodeInfo> outNodes) {
+        if (sh == null || depth > 10) return;
+        TreeNodeInfo node = new TreeNodeInfo();
+        node.PageIndex = pageIdx;
+        node.ParentStaticId = parentId;
+        node.Depth = depth;
+        try { node.StaticId = sh.StaticID; } catch { node.StaticId = -1; }
+        try { node.Type = (int)sh.Type; } catch { node.Type = -1; }
+        try { node.Name = sh.Name ?? ""; } catch { node.Name = ""; }
+        try {
+            node.WidthCm = Math.Round(sh.SizeWidth, 2);
+            node.HeightCm = Math.Round(sh.SizeHeight, 2);
+            node.Xcm = Math.Round(sh.PositionX, 2);
+            node.Ycm = Math.Round(sh.PositionY, 2);
+        } catch { }
+        int childCount = 0;
+        try { if (node.Type == (int)cdrShapeType.cdrGroupShape) childCount = sh.Shapes.Count; } catch { }
+        node.ChildCount = childCount;
+        outNodes.Add(node);
+        if (childCount > 0) {
+            for (int i = 1; i <= childCount; i++) {
+                try { CollectTreeNodes(sh.Shapes[i], pageIdx, node.StaticId, depth + 1, outNodes); } catch { }
+            }
+        }
+    }
+
+    public static TreeNodeInfo[] DumpTree(string progId, string inputPath, bool wasRunning) {
+        IVGApplication app = null;
+        IVGDocument doc = null;
+        List<TreeNodeInfo> nodes = new List<TreeNodeInfo>();
+
+        try {
+            app = GetApp(progId, wasRunning);
+            if (app == null) throw new Exception("Gagal menginisialisasi CorelDRAW.");
+            try { app.Optimization = true; } catch { }
+            try { app.EventsEnabled = false; } catch { }
+
+            doc = app.OpenDocument(inputPath, 0);
+            if (!wasRunning) HideAppWindow(app);
+            if (doc == null) throw new Exception("CorelDRAW gagal membuka file .cdr.");
+            try { doc.Unit = cdrUnit.cdrCentimeter; } catch { }
+
+            for (int pIdx = 1; pIdx <= doc.Pages.Count; pIdx++) {
+                Page page = doc.Pages[pIdx];
+                page.Activate();
+                for (int sIdx = 1; sIdx <= page.Shapes.Count; sIdx++) {
+                    try { CollectTreeNodes(page.Shapes[sIdx], pIdx, 0, 0, nodes); } catch { }
+                }
+            }
+            return nodes.ToArray();
         } finally {
             if (doc != null) {
                 try { doc.Dirty = false; } catch { }
@@ -584,10 +667,70 @@ $flt = $doc.ExportEx($pngPath, 802, 2, $opt, $pal)
     }
 }
 
+function Add-TreeNodesIdispatch($sh, [int]$pageIdx, [int]$parentId, [int]$depth, $list) {
+    if ($null -eq $sh -or $depth -gt 10) { return }
+    $sid = -1; $t = -1; $name = ""; $w = 0.0; $h = 0.0; $x = 0.0; $y = 0.0; $cc = 0
+    try { $sid = [int]$sh.StaticID } catch { }
+    try { $t = [int]$sh.Type } catch { }
+    try { $name = [string]$sh.Name } catch { }
+    try {
+        $w = [math]::Round([double]$sh.SizeWidth, 2)
+        $h = [math]::Round([double]$sh.SizeHeight, 2)
+        $x = [math]::Round([double]$sh.PositionX, 2)
+        $y = [math]::Round([double]$sh.PositionY, 2)
+    } catch { }
+    if ($t -eq 7) { try { $cc = [int]$sh.Shapes.Count } catch { } }
+    [void]$list.Add([PSCustomObject]@{
+        PageIndex = $pageIdx; ParentStaticId = $parentId; StaticId = $sid; Type = $t
+        Name = $name; WidthCm = $w; HeightCm = $h; Xcm = $x; Ycm = $y
+        ChildCount = $cc; Depth = $depth
+    })
+    if ($cc -gt 0) {
+        for ($i = 1; $i -le $cc; $i++) {
+            try { Add-TreeNodesIdispatch $sh.Shapes.Item($i) $pageIdx $sid ($depth + 1) $list } catch { }
+        }
+    }
+}
+
+function Dump-TreeIdispatch([string]$progId, [string]$inputPath, [bool]$wasRunning) {
+    $app = $null; $doc = $null
+    try {
+        $app = Get-CorelIdispatchApp $progId $wasRunning
+        if ($null -eq $app) { throw "Gagal menginisialisasi CorelDRAW (IDispatch)." }
+        if (-not $wasRunning) { try { $app.Visible = $false } catch { } }
+        try { $app.Optimization = $true } catch { }
+        try { $app.EventsEnabled = $false } catch { }
+        $doc = $app.OpenDocument($inputPath, 0)
+        if ($null -eq $doc) { throw "CorelDRAW gagal membuka file .cdr." }
+        try { $doc.Unit = 4 } catch { }
+        $list = New-Object System.Collections.ArrayList
+        $pCount = [int]$doc.Pages.Count
+        for ($pIdx = 1; $pIdx -le $pCount; $pIdx++) {
+            $page = $doc.Pages.Item($pIdx)
+            $page.Activate()
+            $sCount = [int]$page.Shapes.Count
+            for ($sIdx = 1; $sIdx -le $sCount; $sIdx++) {
+                Add-TreeNodesIdispatch $page.Shapes.Item($sIdx) $pIdx 0 0 $list
+            }
+        }
+        return @{ ok = $true; nodes = @($list) }
+    } finally {
+        if ($null -ne $doc) { try { $doc.Dirty = $false } catch { }; try { $doc.Close() } catch { } }
+        if ($null -ne $app) {
+            try { $app.Optimization = $false } catch { }
+            try { $app.EventsEnabled = $true } catch { }
+            if (-not $wasRunning) { try { $app.Quit() } catch { } }
+        }
+    }
+}
+
 try {
     Add-Type -TypeDefinition $csCode -ReferencedAssemblies @($selected.VgDll)
 
-    if ($Mode -eq "scan") {
+    if ($Mode -eq "tree") {
+        $nodes = [CorelQrHelper]::DumpTree($selected.ProgId, $InputPath, $wasRunning)
+        @{ ok = $true; nodes = @($nodes) } | ConvertTo-Json -Depth 6 -Compress
+    } elseif ($Mode -eq "scan") {
         $items = [CorelQrHelper]::ScanCandidates($selected.ProgId, $InputPath, $OutDir, $wasRunning)
         @{ ok = $true; candidates = @($items) } | ConvertTo-Json -Depth 5 -Compress
     } else {
@@ -614,8 +757,12 @@ try {
             $rawJson = if ($TargetsPath -and (Test-Path $TargetsPath)) { Get-Content -Raw -Path $TargetsPath } else { "[]" }
             $rawTargets = $rawJson | ConvertFrom-Json
             $parsedTargets = if ($rawTargets -is [System.Array]) { $rawTargets } elseif ($null -eq $rawTargets) { @() } else { @($rawTargets) }
-            $fbRes = Invoke-QrIdispatch $Mode $selected.ProgId $InputPath $OutDir $parsedTargets $wasRunning
-            $fbRes | ConvertTo-Json -Depth 5 -Compress
+            $fbRes = if ($Mode -eq "tree") {
+                Dump-TreeIdispatch $selected.ProgId $InputPath $wasRunning
+            } else {
+                Invoke-QrIdispatch $Mode $selected.ProgId $InputPath $OutDir $parsedTargets $wasRunning
+            }
+            $fbRes | ConvertTo-Json -Depth 6 -Compress
             exit 0
         } catch {
             $inner2 = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }

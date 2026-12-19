@@ -1,0 +1,12 @@
+{
+  "idPermintaanPola": "tes-manual-003",
+  "lebar": 180,
+  "marginX": 0,
+  "marginY": 0,
+  "pola": [
+    {
+      "linkDesign": "https://s3.alamjaya.tech/design-cdr/de13f7b8-5e7d-409f-8c7b-8add20297f90-M_DAN_XXL_POLA_DESIGN.cdr",
+      "ukuran": ["M"]
+    }
+  ]
+}
