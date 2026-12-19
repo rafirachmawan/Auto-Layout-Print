@@ -3,20 +3,25 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  Camera,
   Check,
   FileJson,
   Info,
   Lock,
   LockOpen,
+  Plus,
   RotateCcw,
   RotateCw,
   Ruler,
   Scissors,
+  Trash2,
   Upload,
   X,
   XCircle,
 } from 'lucide-react';
+import { TablePhotoModal } from '@/components/TablePhotoModal';
 import {
+  DefectObstacle,
   DesignItem,
   GangSheetConfig,
   RollPreset,
@@ -36,6 +41,7 @@ interface DesignListPanelProps {
   onResetItemWidthTo300Dpi: (id: string) => void;
   onUpdateItemQty: (id: string, qty: number) => void;
   onToggleItemLock: (id: string) => void;
+  onToggleItemEnabled: (id: string) => void;
   onSetItemRotation: (id: string, angleDeg: number) => void;
   onOpenRegionPicker: (item: DesignItem) => void;
   onRemoveItem: (id: string) => void;
@@ -59,6 +65,7 @@ export function DesignListPanel({
   onResetItemWidthTo300Dpi,
   onUpdateItemQty,
   onToggleItemLock,
+  onToggleItemEnabled,
   onSetItemRotation,
   onOpenRegionPicker,
   onRemoveItem,
@@ -77,6 +84,44 @@ export function DesignListPanel({
   const [rollWidthDraft, setRollWidthDraft] = useState<string | null>(null);
   const [rollConfirmed, setRollConfirmed] = useState(false);
   const [openRotateItemId, setOpenRotateItemId] = useState<string | null>(null);
+  const [defectOpen, setDefectOpen] = useState(false);
+  const [photoScanOpen, setPhotoScanOpen] = useState(false);
+  const [defectX, setDefectX] = useState('');
+  const [defectY, setDefectY] = useState('');
+  const [defectW, setDefectW] = useState('');
+  const [defectH, setDefectH] = useState('');
+  const [defectPad, setDefectPad] = useState('1');
+  const [defectLabel, setDefectLabel] = useState('');
+
+  const obstacles = config.obstacles ?? [];
+  const handleAddDefect = () => {
+    const x = parseFloat(defectX);
+    const y = parseFloat(defectY);
+    const w = parseFloat(defectW);
+    const h = parseFloat(defectH);
+    const pad = Math.max(0, parseFloat(defectPad) || 0);
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+      return;
+    }
+    const next: DefectObstacle = {
+      id: `defect_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      label: defectLabel.trim() || `Bolong #${obstacles.length + 1}`,
+      xCm: Number.isFinite(x) ? Math.max(0, x) : 0,
+      yCm: Number.isFinite(y) ? Math.max(0, y) : 0,
+      wCm: w,
+      hCm: h,
+      paddingCm: pad,
+    };
+    onUpdateConfig({ obstacles: [...obstacles, next] });
+    setDefectX('');
+    setDefectY('');
+    setDefectW('');
+    setDefectH('');
+    setDefectLabel('');
+  };
+  const handleRemoveDefect = (id: string) => {
+    onUpdateConfig({ obstacles: obstacles.filter((o) => o.id !== id) });
+  };
 
   const isRollReady = rollConfirmed || items.length > 0;
 
@@ -398,11 +443,22 @@ export function DesignListPanel({
                       key={item.id}
                       className={`px-2.5 py-2 transition ${
                         item.exceedsWidthError ? 'bg-red-50/40' : ''
-                      }`}
+                      } ${item.enabled === false ? 'opacity-50' : ''}`}
                     >
                       <div className="grid grid-cols-[minmax(0,1fr)_88px_56px_114px] items-center gap-1.5">
-                        {/* Col 1: Thumbnail + Name + Clean px + Auto Height */}
+                        {/* Col 1: Checkbox + Thumbnail + Name + Clean px + Auto Height */}
                         <div className="flex min-w-0 items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={item.enabled !== false}
+                            onChange={() => onToggleItemEnabled(item.id)}
+                            title={
+                              item.enabled !== false
+                                ? 'Ikut disusun (hapus centang untuk lewati saat re-print/tambalan)'
+                                : 'Dilewati (centang untuk ikut disusun kembali)'
+                            }
+                            className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
                           <div
                             className="h-10 w-10 shrink-0 overflow-hidden rounded border border-slate-200"
                             style={{
@@ -940,8 +996,169 @@ export function DesignListPanel({
               />
             </div>
           </div>
+
+          {/* Optional: Defect-Aware Nesting (Area Cacat / Kain Bolong) */}
+          <div className="border-t border-slate-100 pt-2.5">
+            <button
+              type="button"
+              onClick={() => setDefectOpen((v) => !v)}
+              className="flex w-full items-center justify-between rounded-md border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 text-left text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <AlertTriangle className={`h-3.5 w-3.5 ${obstacles.length > 0 ? 'text-red-500' : 'text-slate-400'}`} />
+                Area Cacat / Kain Bolong
+                {obstacles.length > 0 && (
+                  <span className="rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
+                    {obstacles.length}
+                  </span>
+                )}
+              </span>
+              <span className="text-[10px] font-normal text-slate-500">
+                {defectOpen ? 'Tutup' : 'Tambah'}
+              </span>
+            </button>
+
+            {defectOpen && (
+              <div className="mt-2 space-y-2 rounded-md border border-red-100 bg-red-50/30 p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] leading-snug text-slate-600">
+                    Ukur dari pojok kiri-atas kain (cm) atau scan langsung dari foto meja.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setPhotoScanOpen(true)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[10px] font-semibold text-white transition hover:bg-slate-900"
+                  >
+                    <Camera className="h-3 w-3" />
+                    Scan Foto Meja
+                  </button>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  <div>
+                    <label className="block text-[10px] font-medium text-slate-600">X (cm)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={0.5}
+                      value={defectX}
+                      onChange={(e) => setDefectX(e.target.value)}
+                      placeholder="0"
+                      className="mt-0.5 h-7 w-full rounded border border-slate-300 bg-white px-1.5 text-[11px] tabular-nums focus:border-red-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-medium text-slate-600">Y (cm)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={0.5}
+                      value={defectY}
+                      onChange={(e) => setDefectY(e.target.value)}
+                      placeholder="0"
+                      className="mt-0.5 h-7 w-full rounded border border-slate-300 bg-white px-1.5 text-[11px] tabular-nums focus:border-red-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-medium text-slate-600">W (cm)</label>
+                    <input
+                      type="number"
+                      min={0.5}
+                      step={0.5}
+                      value={defectW}
+                      onChange={(e) => setDefectW(e.target.value)}
+                      placeholder="5"
+                      className="mt-0.5 h-7 w-full rounded border border-slate-300 bg-white px-1.5 text-[11px] tabular-nums focus:border-red-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-medium text-slate-600">H (cm)</label>
+                    <input
+                      type="number"
+                      min={0.5}
+                      step={0.5}
+                      value={defectH}
+                      onChange={(e) => setDefectH(e.target.value)}
+                      placeholder="5"
+                      className="mt-0.5 h-7 w-full rounded border border-slate-300 bg-white px-1.5 text-[11px] tabular-nums focus:border-red-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-medium text-slate-600">Pad</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={0.5}
+                      value={defectPad}
+                      onChange={(e) => setDefectPad(e.target.value)}
+                      placeholder="1"
+                      className="mt-0.5 h-7 w-full rounded border border-slate-300 bg-white px-1.5 text-[11px] tabular-nums focus:border-red-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={defectLabel}
+                    onChange={(e) => setDefectLabel(e.target.value)}
+                    placeholder="Label (opsional, mis: Bolong #1)"
+                    className="h-7 min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 text-[11px] focus:border-red-400 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddDefect}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded bg-red-600 px-2.5 text-[11px] font-semibold text-white transition hover:bg-red-700"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Tambah
+                  </button>
+                </div>
+
+                <div className="rounded border border-red-100 bg-white/80 px-2 py-1.5 text-[10px] leading-relaxed text-slate-600">
+                  <div><strong>X</strong>: jarak dari tepi kiri kain • <strong>Y</strong>: jarak dari tepi atas kain</div>
+                  <div><strong>W</strong>: lebar lubang • <strong>H</strong>: tinggi lubang • <strong>Pad</strong>: jarak aman di sekeliling lubang</div>
+                  <div className="mt-0.5 text-slate-500">
+                    Contoh: lubang 5×4 cm di X:45 Y:110 dengan Pad:1 → area aman jadi 7×6 cm (garis putus-putus merah).
+                  </div>
+                </div>
+
+                {obstacles.length > 0 && (
+                  <div className="space-y-1 pt-1">
+                    {obstacles.map((o) => (
+                      <div
+                        key={o.id}
+                        className="flex items-center justify-between rounded border border-red-200 bg-white px-2 py-1 text-[10px] text-slate-700"
+                      >
+                        <span className="truncate">
+                          <strong className="text-red-700">{o.label}</strong> • X:{o.xCm} Y:{o.yCm} ({o.wCm}×{o.hCm} cm, +{o.paddingCm} cm)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDefect(o.id)}
+                          title="Hapus area cacat"
+                          className="ml-2 shrink-0 rounded p-0.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
+      {photoScanOpen && (
+        <TablePhotoModal
+          rollWidthCm={config.rollWidthCm}
+          existingCount={obstacles.length}
+          onClose={() => setPhotoScanOpen(false)}
+          onConfirm={(newObs) => {
+            onUpdateConfig({ obstacles: [...obstacles, ...newObs] });
+            setPhotoScanOpen(false);
+          }}
+        />
+      )}
     </aside>
   );
 }

@@ -21,8 +21,9 @@ export function packGangSheetMulti(
   profile?: UltraSearchProfile,
 ): PackingResult {
   const startTime = performance.now();
+  const hasObstacles = Boolean(config.obstacles && config.obstacles.length > 0);
   const singlePack =
-    config.packingMode === 'shape' || config.packingMode === 'ultra'
+    hasObstacles || config.packingMode === 'shape' || config.packingMode === 'ultra'
       ? (its: PackableItem[], cfg: GangSheetConfig) =>
           packGangSheetTrueShape(its, cfg, profile)
       : packGangSheet;

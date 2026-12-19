@@ -98,6 +98,8 @@ export interface DesignItem {
   targetCm: CmSize;
   /** True only when user explicitly changed width in UI */
   userResized?: boolean;
+  /** Whether this design is included in the current layout (default true; false skips it for re-print/patch) */
+  enabled?: boolean;
   qty: number;
   lockOrientation: boolean;
   /** Manual rotation angle in degrees (0..359, supports 10° fine steps as well as 90°/180°/270°) */
@@ -124,6 +126,21 @@ export interface DesignItem {
   pdfSource?: PdfSourceRef;
 }
 
+export interface DefectObstacle {
+  id: string;
+  label: string;
+  /** Distance from left edge of roll in cm */
+  xCm: number;
+  /** Distance from top edge of roll in cm */
+  yCm: number;
+  /** Defect width in cm */
+  wCm: number;
+  /** Defect height in cm */
+  hCm: number;
+  /** Safety padding around defect in cm (default 1) */
+  paddingCm: number;
+}
+
 export interface GangSheetConfig {
   rollPreset: RollPreset;
   rollWidthCm: number;
@@ -138,6 +155,8 @@ export interface GangSheetConfig {
   pricePerMeter: number;
   clientName: string;
   clientWhatsapp: string;
+  /** Optional defect/hole zones (in cm relative to roll top-left) to avoid during nesting */
+  obstacles?: DefectObstacle[];
 }
 
 export interface PackableItem {

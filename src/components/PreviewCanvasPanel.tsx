@@ -13,6 +13,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { computePaddedDefectRect } from '@/lib/defects';
 import { DesignItem, GangSheetConfig, PackingResult } from '@/types/gangsheet';
 
 interface PreviewCanvasPanelProps {
@@ -329,6 +330,59 @@ export function PreviewCanvasPanel({
         ctx.lineTo(sOriginX + sheetW, usedEndY);
         ctx.stroke();
         ctx.restore();
+      }
+
+      // Optional: Draw defect / hole obstacle zones (padded safety border + inner defect box)
+      if (config.obstacles && config.obstacles.length > 0 && sIdx === 0) {
+        for (const d of config.obstacles) {
+          const rect = computePaddedDefectRect(d, config.rollWidthCm);
+          if (rect.wCm <= 0 || rect.hCm <= 0) continue;
+
+          const px = sOriginX + rect.xCm * pxPerCm;
+          const py = sOriginY + rect.yCm * pxPerCm;
+          const pw = rect.wCm * pxPerCm;
+          const ph = rect.hCm * pxPerCm;
+
+          ctx.save();
+          // Outer safety padding area (semi-transparent red + dashed border)
+          ctx.fillStyle = 'rgba(239, 68, 68, 0.16)';
+          ctx.fillRect(px, py, pw, ph);
+          ctx.strokeStyle = '#dc2626';
+          ctx.lineWidth = 1.25;
+          ctx.setLineDash([5, 3]);
+          ctx.strokeRect(px, py, pw, ph);
+
+          // Inner raw defect hole
+          const rx = sOriginX + rect.rawXCm * pxPerCm;
+          const ry = sOriginY + rect.rawYCm * pxPerCm;
+          const rw = rect.rawWCm * pxPerCm;
+          const rh = rect.rawHCm * pxPerCm;
+          ctx.setLineDash([]);
+          ctx.fillStyle = 'rgba(220, 38, 38, 0.35)';
+          ctx.fillRect(rx, ry, rw, rh);
+          ctx.strokeStyle = '#991b1b';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(rx, ry, rw, rh);
+
+          // Diagonal X cross inside raw defect
+          ctx.beginPath();
+          ctx.moveTo(rx, ry);
+          ctx.lineTo(rx + rw, ry + rh);
+          ctx.moveTo(rx + rw, ry);
+          ctx.lineTo(rx, ry + rh);
+          ctx.stroke();
+
+          // Label pill
+          ctx.font = 'bold 10px ui-sans-serif, system-ui, sans-serif';
+          const tw = ctx.measureText(rect.label).width;
+          ctx.fillStyle = 'rgba(185, 28, 28, 0.92)';
+          ctx.fillRect(px, Math.max(sOriginY, py - 15), tw + 8, 14);
+          ctx.fillStyle = '#ffffff';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(rect.label, px + 4, Math.max(sOriginY + 7, py - 8));
+          ctx.restore();
+        }
       }
 
       ctx.restore(); // end sheet clip

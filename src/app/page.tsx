@@ -165,6 +165,7 @@ export default function HomePage() {
           i.qty,
           i.lockOrientation,
           i.manualRotationDeg,
+          i.enabled !== false,
         ]),
         rollWidthCm: config.rollWidthCm,
         maxSheetLengthCm: config.maxSheetLengthCm,
@@ -174,6 +175,13 @@ export default function HomePage() {
         packingMode: config.packingMode,
         allowRotation: config.allowRotation,
         pricePerMeter: config.pricePerMeter,
+        obstacles: (config.obstacles ?? []).map((o) => [
+          o.xCm,
+          o.yCm,
+          o.wCm,
+          o.hCm,
+          o.paddingCm,
+        ]),
       }),
     [items, config],
   );
@@ -185,7 +193,9 @@ export default function HomePage() {
     let cancelled = false;
 
     const runPack = () => {
-      const packable: PackableItem[] = items.map((i) => {
+      const packable: PackableItem[] = items
+        .filter((i) => i.enabled !== false)
+        .map((i) => {
         const isFineAngle = (i.manualRotationDeg ?? 0) % 90 !== 0;
         return {
           id: i.id,
@@ -1038,6 +1048,14 @@ export default function HomePage() {
     [trimFile],
   );
 
+  const handleToggleItemEnabled = useCallback((id: string) => {
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, enabled: item.enabled === false ? true : false } : item,
+      ),
+    );
+  }, []);
+
   const handleConfirmRegions = useCallback(
     async (
       sourceItem: DesignItem,
@@ -1306,6 +1324,7 @@ export default function HomePage() {
             onResetItemWidthTo300Dpi={handleResetItemWidthTo300Dpi}
             onUpdateItemQty={handleUpdateItemQty}
             onToggleItemLock={handleToggleItemLock}
+            onToggleItemEnabled={handleToggleItemEnabled}
             onSetItemRotation={handleSetItemRotation}
             onOpenRegionPicker={setRegionPickerItem}
             onRemoveItem={handleRemoveItem}

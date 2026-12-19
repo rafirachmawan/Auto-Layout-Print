@@ -1,3 +1,4 @@
+import { computePaddedDefectRect } from "@/lib/defects";
 import {
   AlphaMask,
   GangSheetConfig,
@@ -542,6 +543,37 @@ class BitsetBoard {
       this.rowFree[by] = this.gridW - filled;
     }
   }
+
+  /** Marks an axis-aligned rectangle [x0, x1) x [y0, y1) in grid cells as permanently occupied (e.g. fabric defect). */
+  stampRect(x0: number, y0: number, x1: number, y1: number) {
+    const cx0 = Math.max(0, Math.floor(x0));
+    const cy0 = Math.max(0, Math.floor(y0));
+    const cx1 = Math.min(this.gridW, Math.ceil(x1));
+    const cy1 = Math.ceil(y1);
+    if (cx1 <= cx0 || cy1 <= cy0) return;
+
+    this.ensureRows(cy1 + 1);
+    const board = this.data;
+    const rowWords = this.rowWords;
+    const lastWordIdx = rowWords - 1;
+    const remBits = this.gridW & 31;
+    const lastMask = remBits === 0 ? 0xffffffff : (1 << remBits) - 1;
+
+    for (let by = cy0; by < cy1; by++) {
+      const bRowOff = by * rowWords;
+      for (let x = cx0; x < cx1; x++) {
+        board[bRowOff + (x >> 5)] |= 1 << (x & 31);
+      }
+      let filled = 0;
+      for (let k = 0; k < lastWordIdx; k++) {
+        const wv = board[bRowOff + k];
+        if (wv !== 0) filled += popcount32(wv);
+      }
+      const lastVal = board[bRowOff + lastWordIdx] & lastMask;
+      if (lastVal !== 0) filled += popcount32(lastVal);
+      this.rowFree[by] = this.gridW - filled;
+    }
+  }
 }
 
 /**
@@ -584,6 +616,7 @@ export function packGangSheetTrueShape(
     isUltraMode &&
     profile?.strategy === "two-col-interlock" &&
     !profile.isSubColumn &&
+    (!config.obstacles || config.obstacles.length === 0) &&
     items.reduce((s, i) => s + Math.max(0, i.qty), 0) >= 8
   ) {
     // True 2-Column Vertical Partitioning (Guillotine Column Split):
@@ -1008,6 +1041,22 @@ export function packGangSheetTrueShape(
     let maxContentCellsY = 0;
     let maxContentCmY = 0;
     let totalArtworkArea = 0;
+    let obstacleMaxY = 0;
+
+    // Optional: pre-stamp fixed defect obstacles (zero overhead when none exist)
+    if (config.obstacles && config.obstacles.length > 0) {
+      for (const d of config.obstacles) {
+        const rect = computePaddedDefectRect(d, config.rollWidthCm);
+        if (rect.wCm <= EPS || rect.hCm <= EPS) continue;
+        const ox0 = (rect.xCm - config.sideMarginCm) * cellsPerCm;
+        const oy0 = (rect.yCm - config.topBottomMarginCm) * cellsPerCm;
+        const ox1 = (rect.xCm + rect.wCm - config.sideMarginCm) * cellsPerCm;
+        const oy1 = (rect.yCm + rect.hCm - config.topBottomMarginCm) * cellsPerCm;
+        if (ox1 <= 0 || oy1 <= 0 || ox0 >= gridW) continue;
+        board.stampRect(ox0, oy0, ox1, oy1);
+        obstacleMaxY = Math.max(obstacleMaxY, Math.ceil(oy1));
+      }
+    }
 
     if (prePlaced && prePlaced.length > 0) {
       for (const pp of prePlaced) {
@@ -1129,8 +1178,8 @@ export function packGangSheetTrueShape(
           let gx = cursor.x;
           let found = false;
 
-          // Upper bound on gy: maxContentCellsY + padCells + 4 is guaranteed empty
-          const safeLimitY = maxContentCellsY + padCells + 4;
+          // Upper bound on gy: past both placed items and any fixed defect obstacles is guaranteed empty
+          const safeLimitY = Math.max(maxContentCellsY, obstacleMaxY) + padCells + 4;
           board.ensureRows(safeLimitY + variant.h + padCells + stepY + 2);
 
           while (gy <= safeLimitY) {

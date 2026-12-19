@@ -165,9 +165,11 @@ export function useGangSheetWorker() {
       // Ultra mode with >1 items: try native Rust `sparrow` solver first (state-of-the-art polygon
       // overlap-separation + continuous compaction), falling back cleanly to 4-worker JS tournament.
       const totalPieces = items.reduce((s, i) => s + Math.max(0, i.qty), 0);
+      const hasObstacles = Boolean(config.obstacles && config.obstacles.length > 0);
       if (
         config.packingMode === 'ultra' &&
         totalPieces > 1 &&
+        !hasObstacles &&
         (!config.maxSheetLengthCm || config.maxSheetLengthCm <= 0)
       ) {
         try {
