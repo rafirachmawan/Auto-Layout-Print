@@ -86,6 +86,13 @@ public class CdrPlacementItem {
     public double WCm;
     public double HCm;
     public double RotationDeg;
+    public double OrigWCm;
+    public double OrigHCm;
+    public bool HasCenterOffset;
+    public double CenterOffsetXCm;
+    public double CenterOffsetYCm;
+    public double TrimOffsetXNorm;
+    public double TrimOffsetYNorm;
     public bool AllowResize;
     public string CdrPath;
     public int PageIndex;
@@ -391,10 +398,14 @@ public static class CorelNativeCdrExporter {
                     Shape placedShape = null;
                     bool hasCdr = !string.IsNullOrEmpty(item.CdrPath) && File.Exists(item.CdrPath);
                     bool alreadyTransformed = false;
+                    double unrotShapeW = 0.0;
+                    double unrotShapeH = 0.0;
 
                     if (hasCdr) {
                         string masterKey = item.CdrPath + "|" + item.PageIndex + "|" + item.ShapeStaticId;
                         if (masterShapes.ContainsKey(masterKey)) {
+                            unrotShapeW = masterShapes[masterKey].SizeWidth;
+                            unrotShapeH = masterShapes[masterKey].SizeHeight;
                             // Cache pre-rotated/pre-flipped master per (shape, angle) ONLY when used > 1 time!
                             string rotKey = masterKey + "|" + Math.Round(item.RotationDeg, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + (mirrorExport ? "M" : "N");
                             if (!item.AllowResize && rotatedMasters.ContainsKey(rotKey)) {
@@ -402,6 +413,18 @@ public static class CorelNativeCdrExporter {
                                 alreadyTransformed = true;
                             } else {
                                 placedShape = masterShapes[masterKey].Duplicate(0, 0);
+                                // Scale uniformly BEFORE rotating so diagonal bounding boxes don't distort target size
+                                if (item.AllowResize && item.WCm > 0.01 && item.HCm > 0.01) {
+                                    double targetUnrotW = item.OrigWCm > 0.01 ? item.OrigWCm : item.WCm;
+                                    double curW = placedShape.SizeWidth;
+                                    double curH = placedShape.SizeHeight;
+                                    if (curW > 0.01 && curH > 0.01 && Math.Abs(curW - targetUnrotW) > 0.15) {
+                                        double scale = targetUnrotW / curW;
+                                        placedShape.SetSize(curW * scale, curH * scale);
+                                        unrotShapeW = curW * scale;
+                                        unrotShapeH = curH * scale;
+                                    }
+                                }
                                 if (Math.Abs(item.RotationDeg) > 0.01) {
                                     placedShape.Rotate(-item.RotationDeg);
                                 }
@@ -437,38 +460,56 @@ public static class CorelNativeCdrExporter {
                         }
                     }
 
-                    // Only resize native CDR vectors when user explicitly changed width in UI (and always scale uniformly!)
-                    if (item.AllowResize && item.WCm > 0.01 && item.HCm > 0.01) {
-                        double curW = placedShape.SizeWidth;
-                        double curH = placedShape.SizeHeight;
-                        if (curW > 0.01 && curH > 0.01 && (Math.Abs(curW - item.WCm) > 0.15 || Math.Abs(curH - item.HCm) > 0.15)) {
-                            double scale = item.WCm / curW;
-                            placedShape.SetSize(curW * scale, curH * scale);
-                        }
-                    } else if (!hasCdr && item.WCm > 0.01 && item.HCm > 0.01) {
+                    // Resize fallback PNG items (native CDR items with AllowResize were already scaled before rotation)
+                    if (!hasCdr && item.WCm > 0.01 && item.HCm > 0.01) {
                         placedShape.SetSize(item.WCm, item.HCm);
                     }
 
-                    double leftCm = pageLeft + (mirrorExport ? (rollWidthCm - (item.XCm + item.WCm)) : item.XCm);
-                    double topCm = pageTop - item.YCm;
+                    double boxLeftCm = pageLeft + (mirrorExport ? (rollWidthCm - (item.XCm + item.WCm)) : item.XCm);
+                    double boxTopCm = pageTop - item.YCm;
+                    double leftCm = boxLeftCm;
+                    double topCm = boxTopCm;
 
                     if (!alreadyTransformed && mirrorExport) {
                         placedShape.Flip(cdrFlipAxes.cdrFlipHorizontal);
                     }
 
-                    // For fine-rotated / auto-straightened / diagonal CDR groups (e.g. 45°),
-                    // invisible bitmap/PowerClip corners can expand CorelDRAW's bounding box beyond
-                    // the trimmed visible (WCm, HCm). Center-aligning prevents the visible artwork
-                    // from being pushed down past the 250cm page edge!
+                    // Align native CDR shapes by exact visible artwork center for ALL rotations (0°, 90°, 180°, 270°, diagonal),
+                    // compensating for any asymmetric transparent margin trimmed off during PNG auto-trim!
                     double normMod90 = Math.Abs(item.RotationDeg % 90.0);
-                    if (hasCdr && normMod90 > 0.1 && normMod90 < 89.9 && item.WCm > 0.01 && item.HCm > 0.01) {
+                    bool isDiagonal = normMod90 > 0.1 && normMod90 < 89.9;
+                    bool hasTrimOffset = Math.Abs(item.TrimOffsetXNorm) > 0.001 || Math.Abs(item.TrimOffsetYNorm) > 0.001;
+                    if (hasCdr && item.WCm > 0.01 && item.HCm > 0.01 && (item.HasCenterOffset || hasTrimOffset || isDiagonal)) {
                         double actualW = placedShape.SizeWidth;
                         double actualH = placedShape.SizeHeight;
-                        if (actualW > item.WCm + 0.2) {
-                            leftCm -= (actualW - item.WCm) * 0.5;
-                        }
-                        if (actualH > item.HCm + 0.2) {
-                            topCm += (actualH - item.HCm) * 0.5;
+                        if (item.HasCenterOffset || hasTrimOffset) {
+                            double visOffX = item.HasCenterOffset ? item.CenterOffsetXCm : item.WCm * 0.5;
+                            double visOffY = item.HasCenterOffset ? item.CenterOffsetYCm : item.HCm * 0.5;
+                            double visCenterX = pageLeft + (mirrorExport ? (rollWidthCm - (item.XCm + visOffX)) : (item.XCm + visOffX));
+                            double visCenterY = pageTop - (item.YCm + visOffY);
+
+                            double dx0 = item.TrimOffsetXNorm * unrotShapeW;
+                            double dy0 = item.TrimOffsetYNorm * unrotShapeH;
+                            double rad = item.RotationDeg * Math.PI / 180.0;
+                            double cosR = Math.Cos(rad);
+                            double sinR = Math.Sin(rad);
+                            double dxRot = dx0 * cosR - dy0 * sinR;
+                            double dyRot = dx0 * sinR + dy0 * cosR;
+                            if (mirrorExport) {
+                                dxRot = -dxRot;
+                            }
+
+                            double shapeCenterX = visCenterX - dxRot;
+                            double shapeCenterY = visCenterY + dyRot;
+                            leftCm = shapeCenterX - actualW * 0.5;
+                            topCm = shapeCenterY + actualH * 0.5;
+                        } else {
+                            if (actualW > item.WCm + 0.2) {
+                                leftCm -= (actualW - item.WCm) * 0.5;
+                            }
+                            if (actualH > item.HCm + 0.2) {
+                                topCm += (actualH - item.HCm) * 0.5;
+                            }
                         }
                     }
 
@@ -476,7 +517,7 @@ public static class CorelNativeCdrExporter {
                     placedCount++;
 
                     if (showCutMarks) {
-                        Shape rect = outDoc.ActiveLayer.CreateRectangle(leftCm, topCm, leftCm + item.WCm, topCm - item.HCm);
+                        Shape rect = outDoc.ActiveLayer.CreateRectangle(boxLeftCm, boxTopCm, boxLeftCm + item.WCm, boxTopCm - item.HCm);
                         rect.Fill.ApplyNoFill();
                         rect.Outline.SetProperties(0.02, null, null, null, null, cdrTriState.cdrFalse, cdrTriState.cdrFalse, cdrOutlineLineCaps.cdrOutlineButtLineCaps, cdrOutlineLineJoin.cdrOutlineMiterLineJoin, 0, 0, 0, 0, 0);
                     }
@@ -722,31 +763,59 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
 
             $outDoc.Activate()
             $outDoc.ReferencePoint = 3
-            if ([math]::Abs($item.RotationDeg) -gt 0.01) { $placedShape.Rotate(-$item.RotationDeg) }
-            if ($item.AllowResize -and $item.WCm -gt 0.01 -and $item.HCm -gt 0.01) {
-                $cw = [double]$placedShape.SizeWidth; $ch = [double]$placedShape.SizeHeight
-                if ($cw -gt 0.01 -and $ch -gt 0.01 -and ([math]::Abs($cw - $item.WCm) -gt 0.15 -or [math]::Abs($ch - $item.HCm) -gt 0.15)) {
-                    $sc = $item.WCm / $cw
-                    $placedShape.SetSize($cw * $sc, $ch * $sc)
+            $unrotW = [double]$placedShape.SizeWidth
+            $unrotH = [double]$placedShape.SizeHeight
+            if ($hasCdr -and $item.AllowResize -and $item.WCm -gt 0.01 -and $item.HCm -gt 0.01) {
+                $targetUnrotW = if ($item.OrigWCm -gt 0.01) { $item.OrigWCm } else { $item.WCm }
+                if ($unrotW -gt 0.01 -and $unrotH -gt 0.01 -and [math]::Abs($unrotW - $targetUnrotW) -gt 0.15) {
+                    $sc = $targetUnrotW / $unrotW
+                    $placedShape.SetSize($unrotW * $sc, $unrotH * $sc)
+                    $unrotW = $unrotW * $sc
+                    $unrotH = $unrotH * $sc
                 }
-            } elseif (-not $hasCdr -and $item.WCm -gt 0.01 -and $item.HCm -gt 0.01) {
+            }
+            if ([math]::Abs($item.RotationDeg) -gt 0.01) { $placedShape.Rotate(-$item.RotationDeg) }
+            if (-not $hasCdr -and $item.WCm -gt 0.01 -and $item.HCm -gt 0.01) {
                 $placedShape.SetSize($item.WCm, $item.HCm)
             }
 
-            $leftCm = $pageLeft + $(if ($mirrorExport) { $rollWidthCm - ($item.XCm + $item.WCm) } else { $item.XCm })
-            $topCm = $pageTop - $item.YCm
+            $boxLeftCm = $pageLeft + $(if ($mirrorExport) { $rollWidthCm - ($item.XCm + $item.WCm) } else { $item.XCm })
+            $boxTopCm = $pageTop - $item.YCm
+            $leftCm = $boxLeftCm
+            $topCm = $boxTopCm
             if ($mirrorExport) { $placedShape.Flip(1) }
             $mod90 = [math]::Abs($item.RotationDeg % 90.0)
-            if ($hasCdr -and $mod90 -gt 0.1 -and $mod90 -lt 89.9 -and $item.WCm -gt 0.01 -and $item.HCm -gt 0.01) {
+            $isDiag = ($mod90 -gt 0.1 -and $mod90 -lt 89.9)
+            $hasTrimOff = ([math]::Abs($item.TrimOffsetXNorm) -gt 0.001 -or [math]::Abs($item.TrimOffsetYNorm) -gt 0.001)
+            if ($hasCdr -and $item.WCm -gt 0.01 -and $item.HCm -gt 0.01 -and ($item.HasCenterOffset -or $hasTrimOff -or $isDiag)) {
                 $aw = [double]$placedShape.SizeWidth; $ah = [double]$placedShape.SizeHeight
-                if ($aw -gt ($item.WCm + 0.2)) { $leftCm -= ($aw - $item.WCm) * 0.5 }
-                if ($ah -gt ($item.HCm + 0.2)) { $topCm += ($ah - $item.HCm) * 0.5 }
+                if ($item.HasCenterOffset -or $hasTrimOff) {
+                    $visOffX = if ($item.HasCenterOffset) { $item.CenterOffsetXCm } else { $item.WCm * 0.5 }
+                    $visOffY = if ($item.HasCenterOffset) { $item.CenterOffsetYCm } else { $item.HCm * 0.5 }
+                    $visCenterX = $pageLeft + $(if ($mirrorExport) { $rollWidthCm - ($item.XCm + $visOffX) } else { $item.XCm + $visOffX })
+                    $visCenterY = $pageTop - ($item.YCm + $visOffY)
+
+                    $dx0 = $item.TrimOffsetXNorm * $unrotW
+                    $dy0 = $item.TrimOffsetYNorm * $unrotH
+                    $rad = $item.RotationDeg * [math]::PI / 180.0
+                    $cosR = [math]::Cos($rad)
+                    $sinR = [math]::Sin($rad)
+                    $dxRot = $dx0 * $cosR - $dy0 * $sinR
+                    $dyRot = $dx0 * $sinR + $dy0 * $cosR
+                    if ($mirrorExport) { $dxRot = -$dxRot }
+
+                    $leftCm = ($visCenterX - $dxRot) - $aw * 0.5
+                    $topCm = ($visCenterY + $dyRot) + $ah * 0.5
+                } else {
+                    if ($aw -gt ($item.WCm + 0.2)) { $leftCm -= ($aw - $item.WCm) * 0.5 }
+                    if ($ah -gt ($item.HCm + 0.2)) { $topCm += ($ah - $item.HCm) * 0.5 }
+                }
             }
             $placedShape.SetPosition($leftCm, $topCm)
             $placedCount++
 
             if ($showCutMarks) {
-                $rect = $outDoc.ActiveLayer.CreateRectangle($leftCm, $topCm, $leftCm + $item.WCm, $topCm - $item.HCm)
+                $rect = $outDoc.ActiveLayer.CreateRectangle($boxLeftCm, $boxTopCm, $boxLeftCm + $item.WCm, $boxTopCm - $item.HCm)
                 $rect.Fill.ApplyNoFill()
             }
         }
@@ -817,6 +886,13 @@ try {
         $obj.WCm = [double]$p.wCm
         $obj.HCm = [double]$p.hCm
         $obj.RotationDeg = [double]$p.rotationDeg
+        $obj.OrigWCm = if ($p.origWCm) { [double]$p.origWCm } else { 0.0 }
+        $obj.OrigHCm = if ($p.origHCm) { [double]$p.origHCm } else { 0.0 }
+        $obj.HasCenterOffset = [bool]$p.hasCenterOffset
+        $obj.CenterOffsetXCm = if ($null -ne $p.centerOffsetXCm) { [double]$p.centerOffsetXCm } else { 0.0 }
+        $obj.CenterOffsetYCm = if ($null -ne $p.centerOffsetYCm) { [double]$p.centerOffsetYCm } else { 0.0 }
+        $obj.TrimOffsetXNorm = if ($null -ne $p.trimOffsetXNorm) { [double]$p.trimOffsetXNorm } else { 0.0 }
+        $obj.TrimOffsetYNorm = if ($null -ne $p.trimOffsetYNorm) { [double]$p.trimOffsetYNorm } else { 0.0 }
         $obj.AllowResize = [bool]$p.allowResize
         $obj.CdrPath = if ($p.cdrPath) { [string]$p.cdrPath } else { "" }
         $obj.PageIndex = if ($p.pageIndex) { [int]$p.pageIndex } else { 1 }

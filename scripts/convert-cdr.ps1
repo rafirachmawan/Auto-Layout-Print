@@ -252,7 +252,7 @@ public static class CorelCdrExporter {
             try { doc.Unit = cdrUnit.cdrCentimeter; } catch { }
 
             int pageCount = doc.Pages.Count;
-            const int MAX_EXPORT_PX = 6000;
+            const int MAX_EXPORT_PX = 2400;
 
             for (int i = 1; i <= pageCount; i++) {
                 Page page = doc.Pages[i];
@@ -341,10 +341,10 @@ public static class CorelCdrExporter {
                 }
 
                 if (splitShapes.Count >= 2) {
-                    // For large sublimation jersey batches (>15 pieces), cap pixel size to 2400px (~150 DPI)
-                    // so 25-60 pieces transfer & decode smoothly without hitting browser memory limits.
-                    int groupMaxPx = (splitShapes.Count > 15) ? 2400 : MAX_EXPORT_PX;
-                    int groupTargetDpi = (splitShapes.Count > 15) ? Math.Min(dpi, 150) : dpi;
+                    // Cap preview PNG to 2400px (~150 DPI) so heavy bitmaps/PowerClips export & decode fast
+                    // (final CMYK 1:1 CDR export always copies native vectors directly from the source .cdr).
+                    int groupMaxPx = MAX_EXPORT_PX;
+                    int groupTargetDpi = Math.Min(dpi, 150);
 
                     for (int gIdx = 0; gIdx < splitShapes.Count; gIdx++) {
                         Shape sh = splitShapes[gIdx];
@@ -379,7 +379,8 @@ public static class CorelCdrExporter {
                         string grpSvgPath = Path.Combine(outDir, grpSvgTag);
 
                         bool pngOk = TryExportPngWithRetry(app, doc, grpOutPath, cdrExportRange.cdrSelection, effDpi);
-                        string exportedGrpSvg = TryExportSvg(app, doc, grpSvgPath, grpSvgTag, cdrExportRange.cdrSelection);
+                        // Only fall back to SVG export if PNG export failed (avoids CorelDRAW dumping huge *_Images folders)
+                        string exportedGrpSvg = pngOk ? null : TryExportSvg(app, doc, grpSvgPath, grpSvgTag, cdrExportRange.cdrSelection);
                         if (pngOk || exportedGrpSvg != null) {
                             results.Add(new ExportedCdrPage {
                                 FileName = grpTag,
@@ -409,12 +410,14 @@ public static class CorelCdrExporter {
                     } catch { }
                 }
 
-                int effectiveDpi = dpi;
+                int pageTargetDpi = Math.Min(dpi, 150);
+                int pageMaxPx = MAX_EXPORT_PX;
+                int effectiveDpi = pageTargetDpi;
                 double maxCm = Math.Max(wCm, hCm);
                 if (maxCm > 0) {
-                    double estPx = (maxCm / 2.54) * dpi;
-                    if (estPx > MAX_EXPORT_PX) {
-                        effectiveDpi = Math.Max(72, (int)Math.Floor((MAX_EXPORT_PX * 2.54) / maxCm));
+                    double estPx = (maxCm / 2.54) * pageTargetDpi;
+                    if (estPx > pageMaxPx) {
+                        effectiveDpi = Math.Max(72, (int)Math.Floor((pageMaxPx * 2.54) / maxCm));
                     }
                 }
 
@@ -424,7 +427,7 @@ public static class CorelCdrExporter {
                 string svgOutPath = Path.Combine(outDir, svgFileName);
 
                 bool pagePngOk = TryExportPngWithRetry(app, doc, outPath, cdrExportRange.cdrCurrentPage, effectiveDpi);
-                string exportedPageSvg = TryExportSvg(app, doc, svgOutPath, svgFileName, cdrExportRange.cdrCurrentPage);
+                string exportedPageSvg = pagePngOk ? null : TryExportSvg(app, doc, svgOutPath, svgFileName, cdrExportRange.cdrCurrentPage);
                 if (pagePngOk || exportedPageSvg != null) {
                     results.Add(new ExportedCdrPage {
                         FileName = fileName,
@@ -550,8 +553,8 @@ public static class CorelCdrExporter {
                     }
 
                     if ($splitShapes.Count -ge 2) {
-                        $gMaxPx = if ($splitShapes.Count -gt 15) { 2400 } else { 6000 }
-                        $gTargetDpi = if ($splitShapes.Count -gt 15) { [math]::Min($Dpi, 150) } else { $Dpi }
+                        $gMaxPx = 2400
+                        $gTargetDpi = [math]::Min($Dpi, 150)
                         for ($gIdx = 0; $gIdx -lt $splitShapes.Count; $gIdx++) {
                             $sh = $splitShapes[$gIdx]
                             try {
@@ -591,10 +594,10 @@ public static class CorelCdrExporter {
                         continue
                     }
 
-                    $effPageDpi = $Dpi
+                    $effPageDpi = [math]::Min($Dpi, 150)
                     $maxCm = [math]::Max($wCm, $hCm)
-                    if ($maxCm -gt 0 -and (($maxCm / 2.54) * $Dpi) -gt 6000) {
-                        $effPageDpi = [math]::Max(72, [int][math]::Floor((6000 * 2.54) / $maxCm))
+                    if ($maxCm -gt 0 -and (($maxCm / 2.54) * $effPageDpi) -gt 2400) {
+                        $effPageDpi = [math]::Max(72, [int][math]::Floor((2400 * 2.54) / $maxCm))
                     }
                     $fileName = if ($pageCount -eq 1) { "$safeBase.png" } else { "${safeBase}_hal${i}.png" }
                     $outPath = Join-Path $OutDir $fileName

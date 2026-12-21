@@ -28,6 +28,15 @@ function triggerDownload(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
+function triggerDirectDownload(url: string, filename: string) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
 export async function exportPdf1To1(
   items: DesignItem[],
   config: GangSheetConfig,
@@ -639,6 +648,21 @@ export async function exportCdrNativeCmyk(
         useNativeCdr && isFineRotated
           ? ((item?.manualRotationDeg ?? 0) + basePackerRot) % 360
           : basePackerRot;
+      const hasTrimMeta = Boolean(
+        item && item.originalPx.w > 0 && item.originalPx.h > 0
+      );
+      const trimOffsetXNorm =
+        hasTrimMeta && item
+          ? (item.trimBox.minX + item.trimBox.maxX + 1) /
+              (2 * item.originalPx.w) -
+            0.5
+          : 0;
+      const trimOffsetYNorm =
+        hasTrimMeta && item
+          ? (item.trimBox.minY + item.trimBox.maxY + 1) /
+              (2 * item.originalPx.h) -
+            0.5
+          : 0;
       return {
         itemId: placed.itemId,
         xCm: placed.xCm,
@@ -646,6 +670,12 @@ export async function exportCdrNativeCmyk(
         wCm: placed.wCm,
         hCm: placed.hCm,
         rotationDeg: rot,
+        origWCm: placed.origWCm,
+        origHCm: placed.origHCm,
+        centerOffsetXCm: placed.centerOffsetXCm,
+        centerOffsetYCm: placed.centerOffsetYCm,
+        trimOffsetXNorm,
+        trimOffsetYNorm,
         allowResize: Boolean(item?.userResized),
         cdrSource: useNativeCdr ? item?.cdrSource : undefined,
       };
@@ -701,12 +731,7 @@ export async function exportCdrNativeCmyk(
     }
 
     if (sheets.length === 1) {
-      const dlRes = await fetch(data.downloadUrl);
-      if (!dlRes.ok) {
-        throw new Error('Gagal mengunduh file CDR dari server.');
-      }
-      const cdrBlob = await dlRes.blob();
-      triggerDownload(cdrBlob, data.fileName || fileName);
+      triggerDirectDownload(data.downloadUrl, data.fileName || fileName);
     } else if (data.token) {
       exportedParts.push({
         token: data.token,
@@ -722,12 +747,7 @@ export async function exportCdrNativeCmyk(
     const zipUrl = `/api/export-cdr?zipParts=${encodeURIComponent(
       JSON.stringify(exportedParts)
     )}&name=${encodeURIComponent(zipName)}`;
-    const zipRes = await fetch(zipUrl);
-    if (!zipRes.ok) {
-      throw new Error('Gagal mengunduh arsip ZIP CDR dari server.');
-    }
-    const zipBlob = await zipRes.blob();
-    triggerDownload(zipBlob, zipName);
+    triggerDirectDownload(zipUrl, zipName);
   }
 }
 
@@ -979,7 +999,7 @@ export function exportLayoutMetadataJson(
   const cleanFileName = trimmedName.replace(/[\\/:*?"<>|]+/g, '_');
   const payload = {
     namaLayout: trimmedName,
-    ukuran: totalLengthCm,
+    ukuran: Number(totalLengthCm.toFixed(1)),
     catatan: catatan.trim(),
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], {

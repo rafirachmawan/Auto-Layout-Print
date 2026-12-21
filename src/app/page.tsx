@@ -61,7 +61,7 @@ const INITIAL_CONFIG: GangSheetConfig = {
   maxSheetLengthCm: 250,
   sideMarginCm: 0,
   topBottomMarginCm: 0,
-  gapCm: 0,
+  gapCm: 0.2,
   packingMode: "ultra",
   allowRotation: true,
   showCutMarks: false,

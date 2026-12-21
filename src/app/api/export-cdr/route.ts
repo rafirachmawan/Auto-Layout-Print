@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { execFile } from 'child_process';
 import crypto from 'crypto';
-import { createReadStream, existsSync, promises as fs } from 'fs';
+import { existsSync, promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
-import { Readable } from 'stream';
 import { promisify } from 'util';
 
 const execFileAsync = promisify(execFile);
@@ -197,14 +196,13 @@ export async function GET(request: NextRequest) {
   if (!existsSync(/*turbopackIgnore: true*/ filePath)) {
     return NextResponse.json({ error: 'File CDR tidak ditemukan atau sudah kedaluwarsa.' }, { status: 404 });
   }
-  const stat = await fs.stat(filePath);
+  const fileBuf = await fs.readFile(filePath);
   const downloadName = rawName.replace(/[^a-zA-Z0-9 ._-]+/g, '_').trim();
-  const webStream = Readable.toWeb(createReadStream(filePath)) as ReadableStream;
-  return new NextResponse(webStream, {
+  return new NextResponse(new Uint8Array(fileBuf), {
     status: 200,
     headers: {
       'Content-Type': 'application/octet-stream',
-      'Content-Length': String(stat.size),
+      'Content-Length': String(fileBuf.length),
       'Content-Disposition': `attachment; filename="${downloadName}"`,
     },
   });
@@ -220,6 +218,12 @@ interface ClientPlacement {
   wCm: number;
   hCm: number;
   rotationDeg: number;
+  origWCm?: number;
+  origHCm?: number;
+  centerOffsetXCm?: number;
+  centerOffsetYCm?: number;
+  trimOffsetXNorm?: number;
+  trimOffsetYNorm?: number;
   allowResize?: boolean;
   cdrSource?: {
     token: string;
@@ -301,6 +305,15 @@ export async function POST(request: NextRequest) {
         wCm: p.wCm,
         hCm: p.hCm,
         rotationDeg: p.rotationDeg,
+        origWCm: p.origWCm ?? 0,
+        origHCm: p.origHCm ?? 0,
+        hasCenterOffset:
+          typeof p.centerOffsetXCm === 'number' &&
+          typeof p.centerOffsetYCm === 'number',
+        centerOffsetXCm: p.centerOffsetXCm ?? 0,
+        centerOffsetYCm: p.centerOffsetYCm ?? 0,
+        trimOffsetXNorm: p.trimOffsetXNorm ?? 0,
+        trimOffsetYNorm: p.trimOffsetYNorm ?? 0,
         allowResize: Boolean(p.allowResize),
         cdrPath,
         pageIndex: p.cdrSource?.pageIndex ?? 1,
