@@ -1,0 +1,17 @@
+{
+  "idPermintaanPola": "31950cd5-48bb-4963-af85-4e2a567ad935",
+  "lebar": 180,
+  "marginX": 0,
+  "marginY": 0,
+  "gapCm": 0.2,
+  "pola": [
+    {
+      "linkDesign": "https://s3.alamjaya.tech/design-cdr/28a7e25c-a7ef-41ad-8944-951501da26ba-LAYOUT_KAOS.cdr",
+      "ukuran": ["M"]
+    },
+    {
+      "linkDesign": "https://s3.alamjaya.tech/design-cdr/183eff31-5812-4ab8-9c19-51438209c928-LAYOUT_HOODIE.cdr",
+      "ukuran": ["XL", "L"]
+    }
+  ]
+}

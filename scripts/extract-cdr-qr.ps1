@@ -435,8 +435,8 @@ public static class CorelQrHelper {
                         PageIndex = t.PageIndex,
                         TopStaticId = t.TopStaticId,
                         OutPng = t.OutPng,
-                        WidthCm = Math.Round(wCm, 2),
-                        HeightCm = Math.Round(hCm, 2),
+                        WidthCm = Math.Round(wCm, 3),
+                        HeightCm = Math.Round(hCm, 3),
                         ExportDpi = dpi
                     });
                 }
@@ -645,8 +645,8 @@ $flt = $doc.ExportEx($pngPath, 802, 2, $opt, $pal)
                         PageIndex   = $pIdx
                         TopStaticId = $topId
                         OutPng      = [string]$t.outPng
-                        WidthCm     = [math]::Round($wCm, 2)
-                        HeightCm    = [math]::Round($hCm, 2)
+                        WidthCm     = [math]::Round($wCm, 3)
+                        HeightCm    = [math]::Round($hCm, 3)
                         ExportDpi   = $dpi
                     }
                 }

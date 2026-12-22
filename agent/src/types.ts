@@ -1,4 +1,5 @@
 export interface AjtPolaEntry {
+  idDesignPola?: string;
   linkDesign: string;
   ukuran: string[];
 }
@@ -71,6 +72,8 @@ export interface PackItem {
   id: string;
   fileName: string;
   size: string;
+  idDesignPola?: string;
+  partId?: number;
   wCm: number;
   hCm: number;
   /** Polygon CCW terpusat (origin = pusat artwork), cm */
@@ -85,10 +88,45 @@ export interface PackConfig {
   allowRotation: boolean;
 }
 
+export interface SavedDesignRef {
+  idDesignPola: string;
+  linkDesign: string;
+}
+
+export interface SavedLayoutItem {
+  fileName: string;
+  idDesignPola?: string;
+  partId?: number;
+  sheetIndex: number;
+  xCm: number;
+  yCm: number;
+  wCm: number;
+  hCm: number;
+  rotated: boolean;
+  rotationDeg: number;
+  origWCm?: number;
+  origHCm?: number;
+  centerOffsetXCm?: number;
+  centerOffsetYCm?: number;
+}
+
+export interface SavedLayout {
+  design: SavedDesignRef[];
+  rollWidthCm: number;
+  sideMarginCm: number;
+  topBottomMarginCm: number;
+  gapCm: number;
+  allowRotation: boolean;
+  totalLengthCm: number;
+  totalItemsPlaced: number;
+  placedItems: SavedLayoutItem[];
+}
+
 export interface PackOutcome {
   totalLengthCm: number;
   totalLengthMeter: number;
   totalItemsPlaced: number;
   unplaced: string[];
   computeTimeMs: number;
+  layout: SavedLayout;
 }

@@ -12,7 +12,11 @@ import type { PackItem, RenderedPart } from "./types";
  * - tinggi = lebar x rasio piksel hasil auto-trim (2 desimal)
  * - alpha mask: threshold 24, maxDim 256
  */
-export function buildPackItem(part: RenderedPart): PackItem {
+export function buildPackItem(
+  part: RenderedPart,
+  partIndex?: number,
+  idDesignPola?: string,
+): PackItem {
   const png = PNG.sync.read(fs.readFileSync(part.pngPath));
   const data = png.data as unknown as Uint8ClampedArray;
 
@@ -33,7 +37,7 @@ export function buildPackItem(part: RenderedPart): PackItem {
     );
   }
 
-  const widthCm = Math.max(0.5, Number(part.widthCm.toFixed(1)));
+  const widthCm = Math.max(0.5, Number(part.widthCm.toFixed(3)));
   const heightCm = Number((widthCm * (trimmedH / trimmedW)).toFixed(2));
 
   const mask = computeAlphaMask(data, png.width, trimBox, 24, 256);
@@ -41,8 +45,13 @@ export function buildPackItem(part: RenderedPart): PackItem {
 
   return {
     id: `${part.size}_${part.pageIndex}_${part.partId}`,
-    fileName: `${part.size}_${part.partId}.png`,
+    fileName:
+      partIndex !== undefined
+        ? `${part.size}_bagian${partIndex}.png`
+        : `${part.size}_${part.partId}.png`,
     size: part.size,
+    ...(idDesignPola ? { idDesignPola } : {}),
+    partId: part.partId,
     wCm: widthCm,
     hCm: heightCm,
     polygon,

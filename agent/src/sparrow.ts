@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { config } from "./config";
 import { AgentError } from "./errors";
-import type { PackConfig, PackItem, PackOutcome } from "./types";
+import type { PackConfig, PackItem, PackOutcome, SavedLayoutItem } from "./types";
 
 const execFileAsync = promisify(execFile);
 
@@ -151,6 +151,7 @@ export async function packWithSparrow(
     const parsed = JSON.parse(await fsp.readFile(outJsonPath, "utf8")) as SparrowOutputJson;
 
     let maxContentCmY = 0;
+    const placedItems: SavedLayoutItem[] = [];
 
     for (const sp of parsed.solution.layout.placed_items) {
       const srcItem = validItems[sp.item_id];
@@ -209,6 +210,27 @@ export async function packWithSparrow(
 
       const bottomRel = yCm - packConfig.topBottomMarginCm + boxH;
       if (bottomRel > maxContentCmY) maxContentCmY = bottomRel;
+
+      placedItems.push({
+        fileName: srcItem.fileName,
+        ...(srcItem.idDesignPola ? { idDesignPola: srcItem.idDesignPola } : {}),
+        ...(srcItem.partId !== undefined ? { partId: srcItem.partId } : {}),
+        sheetIndex: 0,
+        xCm: Number(xCm.toFixed(3)),
+        yCm: Number(yCm.toFixed(3)),
+        wCm: Number(boxW.toFixed(3)),
+        hCm: Number(boxH.toFixed(3)),
+        rotated: finalRot === 90 || finalRot === 270,
+        rotationDeg: Number(finalRot.toFixed(2)),
+        ...(isDiag
+          ? {
+              origWCm: Number(srcItem.wCm.toFixed(3)),
+              origHCm: Number(srcItem.hCm.toFixed(3)),
+              centerOffsetXCm: Number((centerX - xCm).toFixed(3)),
+              centerOffsetYCm: Number((centerY - yCm).toFixed(3)),
+            }
+          : {}),
+      });
     }
 
     const totalLengthCm =
@@ -222,6 +244,17 @@ export async function packWithSparrow(
       totalItemsPlaced: parsed.solution.layout.placed_items.length,
       unplaced,
       computeTimeMs: Math.round(performance.now() - startTime),
+      layout: {
+        design: [],
+        rollWidthCm: packConfig.rollWidthCm,
+        sideMarginCm: packConfig.sideMarginCm,
+        topBottomMarginCm: packConfig.topBottomMarginCm,
+        gapCm: packConfig.gapCm,
+        allowRotation: packConfig.allowRotation,
+        totalLengthCm,
+        totalItemsPlaced: placedItems.length,
+        placedItems,
+      },
     };
   } catch (err) {
     if (err instanceof AgentError) throw err;

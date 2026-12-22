@@ -5,7 +5,14 @@ import { AgentError } from "./errors";
 import { buildPackItem } from "./items";
 import { log } from "./logger";
 import { packWithSparrow } from "./sparrow";
-import type { AjtJobRequest, AjtPolaEntry, NormalizedJob, PackItem } from "./types";
+import type {
+  AjtJobRequest,
+  AjtPolaEntry,
+  NormalizedJob,
+  PackItem,
+  SavedDesignRef,
+  SavedLayout,
+} from "./types";
 
 export interface JobSuccess {
   ok: true;
@@ -17,6 +24,8 @@ export interface JobSuccess {
   rollWidthCm: number;
   totalPieces: number;
   computeTimeMs: number;
+  /** Koordinat penempatan untuk disimpan di BE AJT agar PC .print 100% identik */
+  layout: SavedLayout;
 }
 
 function normalizeSize(value: string): string {
@@ -90,7 +99,15 @@ export function normalizeJob(raw: AjtJobRequest): NormalizedJob {
         `Entry 'pola' ${linkDesign} tidak memiliki 'ukuran'.`,
       );
     }
-    normalizedPola.push({ linkDesign, ukuran: [...new Set(sizes)] });
+    const idDesignPola =
+      typeof entry.idDesignPola === "string" && entry.idDesignPola.trim()
+        ? entry.idDesignPola.trim()
+        : undefined;
+    normalizedPola.push({
+      ...(idDesignPola ? { idDesignPola } : {}),
+      linkDesign,
+      ukuran: [...new Set(sizes)],
+    });
   }
 
   const idPermintaanPola =
@@ -119,9 +136,16 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
   });
 
   const items: PackItem[] = [];
+  const designs: SavedDesignRef[] = [];
+  const seenDesignIds = new Set<string>();
 
   for (const entry of job.pola) {
     const hash = linkHash(entry.linkDesign);
+    const idDesignPola = entry.idDesignPola?.trim() || hash;
+    if (!seenDesignIds.has(idDesignPola)) {
+      seenDesignIds.add(idDesignPola);
+      designs.push({ idDesignPola, linkDesign: entry.linkDesign });
+    }
     const workDir = path.join(config.cacheDir, hash);
 
     const cdrPath = await ensureCdr(entry.linkDesign, config.cacheDir);
@@ -137,8 +161,11 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
     });
 
     const parts = await renderParts(cdrPath, workDir, selected);
+    const counterBySize = new Map<string, number>();
     for (const part of parts) {
-      items.push(buildPackItem(part));
+      const next = (counterBySize.get(part.size) ?? 0) + 1;
+      counterBySize.set(part.size, next);
+      items.push(buildPackItem(part, next, idDesignPola));
     }
 
     log.info("Bagian siap di-layout", {
@@ -175,8 +202,20 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
     rollWidthCm: job.lebar,
     totalPieces: outcome.totalItemsPlaced,
     computeTimeMs: Math.round(performance.now() - started),
+    layout: {
+      ...outcome.layout,
+      design: designs,
+    },
   };
 
-  log.info("Job selesai", result);
+  log.info("Job selesai", {
+    ok: result.ok,
+    idPermintaanPola: result.idPermintaanPola,
+    totalLengthCm: result.totalLengthCm,
+    totalLengthExactCm: result.totalLengthExactCm,
+    rollWidthCm: result.rollWidthCm,
+    totalPieces: result.totalPieces,
+    computeTimeMs: result.computeTimeMs,
+  });
   return result;
 }

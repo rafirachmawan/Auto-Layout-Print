@@ -51,9 +51,103 @@ import {
   PackableItem,
   PackingResult,
   PdfSourceRef,
+  PlacedItem,
   PresetRegion,
   RotationDeg,
 } from "@/types/gangsheet";
+
+interface SavedDesignRef {
+  idDesignPola: string;
+  linkDesign: string;
+}
+
+interface SavedLayoutItem {
+  fileName: string;
+  idDesignPola?: string;
+  linkDesign?: string;
+  partId?: number;
+  sheetIndex: number;
+  xCm: number;
+  yCm: number;
+  wCm: number;
+  hCm: number;
+  rotated: boolean;
+  rotationDeg: number;
+  origWCm?: number;
+  origHCm?: number;
+  centerOffsetXCm?: number;
+  centerOffsetYCm?: number;
+}
+
+interface SavedLayoutPayload {
+  design?: SavedDesignRef[];
+  rollWidthCm: number;
+  sideMarginCm: number;
+  topBottomMarginCm: number;
+  gapCm: number;
+  allowRotation: boolean;
+  totalLengthCm: number;
+  totalItemsPlaced: number;
+  placedItems: SavedLayoutItem[];
+}
+
+function extractSavedLayout(raw: unknown): SavedLayoutPayload | null {
+  const visit = (value: unknown): SavedLayoutPayload | null => {
+    if (!value || typeof value !== "object") return null;
+    if (Array.isArray(value)) {
+      for (const el of value) {
+        const found = visit(el);
+        if (found) return found;
+      }
+      return null;
+    }
+    const obj = value as Record<string, unknown>;
+    const candidateRaw =
+      obj.layout ??
+      obj.layoutJson ??
+      (Array.isArray(obj.placedItems) ? obj : null);
+    if (candidateRaw) {
+      let parsed: unknown = candidateRaw;
+      if (typeof candidateRaw === "string") {
+        try {
+          parsed = JSON.parse(candidateRaw);
+        } catch {
+          parsed = null;
+        }
+      }
+      if (parsed && typeof parsed === "object") {
+        const p = parsed as Record<string, unknown>;
+        if (
+          Array.isArray(p.placedItems) &&
+          p.placedItems.length > 0 &&
+          Number.isFinite(Number(p.rollWidthCm)) &&
+          Number.isFinite(Number(p.totalLengthCm))
+        ) {
+          return {
+            design: Array.isArray(p.design)
+              ? (p.design as SavedDesignRef[]).filter(
+                  (d) =>
+                    d &&
+                    typeof d.idDesignPola === "string" &&
+                    typeof d.linkDesign === "string",
+                )
+              : undefined,
+            rollWidthCm: Number(p.rollWidthCm),
+            sideMarginCm: Math.max(0, Number(p.sideMarginCm) || 0),
+            topBottomMarginCm: Math.max(0, Number(p.topBottomMarginCm) || 0),
+            gapCm: Math.max(0, Number(p.gapCm) || 0),
+            allowRotation: p.allowRotation !== false,
+            totalLengthCm: Number(p.totalLengthCm),
+            totalItemsPlaced: Number(p.totalItemsPlaced) || p.placedItems.length,
+            placedItems: p.placedItems as SavedLayoutItem[],
+          };
+        }
+      }
+    }
+    return null;
+  };
+  return visit(raw);
+}
 
 const INITIAL_CONFIG: GangSheetConfig = {
   rollPreset: "60",
@@ -91,6 +185,10 @@ export default function HomePage() {
   const [result, setResult] = useState<PackingResult>(EMPTY_RESULT);
 
   const [isProcessingFiles, setIsProcessingFiles] = useState(false);
+  const savedLayoutRef = useRef<{
+    packKey: string;
+    result: PackingResult;
+  } | null>(null);
   const [processingMessage, setProcessingMessage] = useState<string | null>(
     null,
   );
@@ -191,6 +289,17 @@ export default function HomePage() {
   // Run MaxRects/TrueShape packing in Web Worker whenever items or config changes (debounced 350ms for rapid Qty/width edits)
   useEffect(() => {
     let cancelled = false;
+
+    if (savedLayoutRef.current && savedLayoutRef.current.packKey === packKey) {
+      setResult(savedLayoutRef.current.result);
+      setSettledPackKey(packKey);
+      return () => {
+        cancelled = true;
+      };
+    }
+    if (savedLayoutRef.current && savedLayoutRef.current.packKey !== packKey) {
+      savedLayoutRef.current = null;
+    }
 
     const runPack = () => {
       const packable: PackableItem[] = items
@@ -645,6 +754,7 @@ export default function HomePage() {
         const text = await file.text();
         const rawParsed = JSON.parse(text) as unknown;
         const orders = Array.isArray(rawParsed) ? rawParsed : [rawParsed];
+        const savedLayout = extractSavedLayout(rawParsed);
 
         setProcessingMessage(
           'Mencocokkan QR Code di CorelDRAW & menghapus QR...'
@@ -661,6 +771,7 @@ export default function HomePage() {
           items?: Array<{
             kodeDesign: string;
             kodeBagian: string;
+            linkDesign?: string;
             qty: number;
             fileName: string;
             pngBase64: string;
@@ -681,6 +792,7 @@ export default function HomePage() {
         }
 
         const processed: DesignItem[] = [];
+        const linkByItemId = new Map<string, string>();
         for (let i = 0; i < data.items.length; i++) {
           const entry = data.items[i];
           setProcessingMessage(
@@ -692,7 +804,7 @@ export default function HomePage() {
           });
           const trimmed = await trimFile(pngFile);
 
-          const defaultW = Math.max(0.5, Number(entry.widthCm.toFixed(1)));
+          const defaultW = Math.max(0.5, Number(entry.widthCm.toFixed(3)));
           const defaultH = calculateHeightFromWidth(
             defaultW,
             trimmed.trimmedPx.w,
@@ -700,8 +812,12 @@ export default function HomePage() {
           );
           const dpi = calculateDpi(trimmed.trimmedPx.w, defaultW);
 
+          const itemId = `item_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`;
+          if (entry.linkDesign) {
+            linkByItemId.set(itemId, entry.linkDesign.trim());
+          }
           processed.push({
-            id: `item_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+            id: itemId,
             fileName: entry.fileName,
             fileSize: pngFile.size,
             originalPx: trimmed.originalPx,
@@ -722,7 +838,180 @@ export default function HomePage() {
         }
 
         if (processed.length > 0) {
-          setItems((prev) => [...prev, ...processed]);
+          let appliedSavedLayout = false;
+          if (
+            savedLayout &&
+            savedLayout.placedItems.length > 0 &&
+            savedLayout.placedItems.length ===
+              processed.reduce((sum, item) => sum + item.qty, 0)
+          ) {
+            const byName = new Map<string, DesignItem[]>();
+            const byPartId = new Map<number, DesignItem[]>();
+            const byLinkAndPartId = new Map<string, DesignItem[]>();
+            for (const item of processed) {
+              const itemLink = linkByItemId.get(item.id);
+              for (let q = 0; q < item.qty; q++) {
+                const list = byName.get(item.fileName) ?? [];
+                list.push(item);
+                byName.set(item.fileName, list);
+                if (item.cdrSource?.shapeStaticId !== undefined) {
+                  const pList = byPartId.get(item.cdrSource.shapeStaticId) ?? [];
+                  pList.push(item);
+                  byPartId.set(item.cdrSource.shapeStaticId, pList);
+                  if (itemLink) {
+                    const key = `${itemLink}|${item.cdrSource.shapeStaticId}`;
+                    const lpList = byLinkAndPartId.get(key) ?? [];
+                    lpList.push(item);
+                    byLinkAndPartId.set(key, lpList);
+                  }
+                }
+              }
+            }
+            const designLinkById = new Map<string, string>();
+            for (const d of savedLayout.design ?? []) {
+              designLinkById.set(d.idDesignPola.trim(), d.linkDesign.trim());
+            }
+            const usedIds = new Set<string>();
+            const counters = new Map<string, number>();
+            const mappedPlaced: PlacedItem[] = [];
+            let allMatched = true;
+            let totalArtworkArea = 0;
+
+            for (const sp of savedLayout.placedItems) {
+              let matched: DesignItem | undefined;
+              const resolvedLink =
+                sp.linkDesign?.trim() ||
+                (sp.idDesignPola ? designLinkById.get(sp.idDesignPola.trim()) : undefined);
+              if (resolvedLink && sp.partId !== undefined) {
+                const key = `${resolvedLink}|${sp.partId}`;
+                const lpPool = byLinkAndPartId.get(key);
+                matched = lpPool?.find((cand) => !usedIds.has(cand.id));
+              }
+              if (!matched && sp.partId !== undefined) {
+                const pPool = byPartId.get(sp.partId);
+                matched = pPool?.find((cand) => !usedIds.has(cand.id));
+              }
+              if (!matched) {
+                const pool = byName.get(sp.fileName);
+                matched = pool?.find((cand) => !usedIds.has(cand.id));
+              }
+              if (!matched) {
+                allMatched = false;
+                break;
+              }
+              usedIds.add(matched.id);
+              const count = (counters.get(matched.id) ?? 0) + 1;
+              counters.set(matched.id, count);
+              totalArtworkArea += matched.targetCm.w * matched.targetCm.h;
+              mappedPlaced.push({
+                instanceId: `${matched.id}_${count}`,
+                itemId: matched.id,
+                fileName: matched.fileName,
+                sheetIndex: sp.sheetIndex ?? 0,
+                xCm: sp.xCm,
+                yCm: sp.yCm,
+                wCm: sp.wCm,
+                hCm: sp.hCm,
+                rotated: Boolean(sp.rotated),
+                rotationDeg: Number(sp.rotationDeg) || 0,
+                ...(sp.origWCm !== undefined ? { origWCm: sp.origWCm } : {}),
+                ...(sp.origHCm !== undefined ? { origHCm: sp.origHCm } : {}),
+                ...(sp.centerOffsetXCm !== undefined
+                  ? { centerOffsetXCm: sp.centerOffsetXCm }
+                  : {}),
+                ...(sp.centerOffsetYCm !== undefined
+                  ? { centerOffsetYCm: sp.centerOffsetYCm }
+                  : {}),
+              });
+            }
+
+            if (allMatched && mappedPlaced.length > 0) {
+              const nextConfig: GangSheetConfig = {
+                ...config,
+                rollPreset:
+                  savedLayout.rollWidthCm === 30 ||
+                  savedLayout.rollWidthCm === 58 ||
+                  savedLayout.rollWidthCm === 60
+                    ? (String(savedLayout.rollWidthCm) as GangSheetConfig["rollPreset"])
+                    : "custom",
+                rollWidthCm: savedLayout.rollWidthCm,
+                maxSheetLengthCm: 0,
+                sideMarginCm: savedLayout.sideMarginCm,
+                topBottomMarginCm: savedLayout.topBottomMarginCm,
+                gapCm: savedLayout.gapCm,
+                allowRotation: savedLayout.allowRotation,
+              };
+              const totalLengthCm = savedLayout.totalLengthCm;
+              const totalLengthMeter = Number((totalLengthCm / 100).toFixed(2));
+              const totalFilmArea = nextConfig.rollWidthCm * totalLengthCm;
+              const savedResult: PackingResult = {
+                placedItems: mappedPlaced,
+                sheets:
+                  totalLengthCm > 0
+                    ? [
+                        {
+                          sheetIndex: 0,
+                          lengthCm: totalLengthCm,
+                          itemsCount: mappedPlaced.length,
+                        },
+                      ]
+                    : [],
+                unplacedItemIds: [],
+                totalItemsPlaced: mappedPlaced.length,
+                totalLengthCm,
+                totalLengthMeter,
+                efficiencyPercent:
+                  totalFilmArea > 0
+                    ? Number(
+                        Math.min(100, (totalArtworkArea / totalFilmArea) * 100).toFixed(1),
+                      )
+                    : 0,
+                estimatedPrice: Math.round(
+                  totalLengthMeter * (nextConfig.pricePerMeter || 0),
+                ),
+                computeTimeMs: 0,
+              };
+              const nextPackKey = JSON.stringify({
+                items: processed.map((i) => [
+                  i.id,
+                  i.targetCm.w,
+                  i.targetCm.h,
+                  i.qty,
+                  i.lockOrientation,
+                  i.manualRotationDeg,
+                  i.enabled !== false,
+                ]),
+                rollWidthCm: nextConfig.rollWidthCm,
+                maxSheetLengthCm: nextConfig.maxSheetLengthCm,
+                sideMarginCm: nextConfig.sideMarginCm,
+                topBottomMarginCm: nextConfig.topBottomMarginCm,
+                gapCm: nextConfig.gapCm,
+                packingMode: nextConfig.packingMode,
+                allowRotation: nextConfig.allowRotation,
+                pricePerMeter: nextConfig.pricePerMeter,
+                obstacles: (nextConfig.obstacles ?? []).map((o) => [
+                  o.xCm,
+                  o.yCm,
+                  o.wCm,
+                  o.hCm,
+                  o.paddingCm,
+                ]),
+              });
+              savedLayoutRef.current = {
+                packKey: nextPackKey,
+                result: savedResult,
+              };
+              setConfig(nextConfig);
+              setItems(processed);
+              setResult(savedResult);
+              setSettledPackKey(nextPackKey);
+              appliedSavedLayout = true;
+            }
+          }
+
+          if (!appliedSavedLayout) {
+            setItems((prev) => [...prev, ...processed]);
+          }
         }
 
         if (data.unmatched && data.unmatched.length > 0) {
@@ -743,7 +1032,7 @@ export default function HomePage() {
         setProcessingMessage(null);
       }
     },
-    [trimFile],
+    [trimFile, config],
   );
 
   const handleImportCorelSelection = useCallback(

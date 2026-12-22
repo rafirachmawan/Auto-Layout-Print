@@ -30,6 +30,7 @@ async function main(): Promise<void> {
     log.info("Payload ke BE AJT (job:status)", {
       idPermintaanPola: result.idPermintaanPola,
       panjang: result.totalLengthCm,
+      layout: result.layout,
     });
     console.log(JSON.stringify(result, null, 2));
   } catch (err) {

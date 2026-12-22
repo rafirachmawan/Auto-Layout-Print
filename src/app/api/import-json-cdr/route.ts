@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { existsSync, promises as fs } from 'fs';
 import os from 'os';
@@ -43,6 +43,48 @@ interface RenderedTarget {
  * - `[{ pola: [...] }]` (file JSON dibungkus array)
  * - `{ orders: [{ pola: [...] }] }` (pembungkus dari halaman print)
  */
+function derivePolaFromLayout(layoutObj: Record<string, unknown>): AjtPolaEntry[] {
+  const designs = Array.isArray(layoutObj.design) ? layoutObj.design : [];
+  const placed = Array.isArray(layoutObj.placedItems) ? layoutObj.placedItems : [];
+  if (designs.length === 0 || placed.length === 0) return [];
+
+  const linkByDesignId = new Map<string, string>();
+  for (const d of designs) {
+    if (!d || typeof d !== 'object') continue;
+    const rec = d as Record<string, unknown>;
+    const id = typeof rec.idDesignPola === 'string' ? rec.idDesignPola.trim() : '';
+    const link = typeof rec.linkDesign === 'string' ? rec.linkDesign.trim() : '';
+    if (id && link) linkByDesignId.set(id, link);
+  }
+  if (linkByDesignId.size === 0) return [];
+
+  const sizesByLink = new Map<string, Set<string>>();
+  for (const item of placed) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.idDesignPola === 'string' ? rec.idDesignPola.trim() : '';
+    const directLink = typeof rec.linkDesign === 'string' ? rec.linkDesign.trim() : '';
+    const link = directLink || linkByDesignId.get(id) || '';
+    if (!link) continue;
+
+    let size = typeof rec.ukuran === 'string' ? rec.ukuran.trim() : '';
+    if (!size && typeof rec.fileName === 'string') {
+      const m = rec.fileName.match(/^(.+?)_bagian\d+/i);
+      if (m) size = m[1].trim();
+    }
+    if (!size) continue;
+
+    const set = sizesByLink.get(link) ?? new Set<string>();
+    set.add(size.toUpperCase());
+    sizesByLink.set(link, set);
+  }
+
+  return Array.from(sizesByLink.entries()).map(([linkDesign, sizes]) => ({
+    linkDesign,
+    ukuran: Array.from(sizes),
+  }));
+}
+
 function collectPolaEntries(rawBody: unknown): AjtPolaEntry[] {
   const out: AjtPolaEntry[] = [];
 
@@ -66,6 +108,15 @@ function collectPolaEntries(rawBody: unknown): AjtPolaEntry[] {
           kodeDesign: typeof e.kodeDesign === 'string' ? e.kodeDesign : '',
         });
       }
+      return;
+    }
+    if (Array.isArray(obj.design) && Array.isArray(obj.placedItems)) {
+      out.push(...derivePolaFromLayout(obj));
+      return;
+    }
+    if (obj.layout && typeof obj.layout === 'object') {
+      out.push(...derivePolaFromLayout(obj.layout as Record<string, unknown>));
+      if (out.length > 0) return;
     }
     if (Array.isArray(obj.orders)) {
       for (const order of obj.orders) visit(order);

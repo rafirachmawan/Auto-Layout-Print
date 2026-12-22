@@ -97,10 +97,11 @@ function startSocket(): Socket | null {
       emitStatus({ idPermintaanPola, status: "processing" });
       try {
         const result = await runJob(payload as never);
-        // Payload resmi ke BE AJT: cukup idPermintaanPola + panjang (float, cm).
+        // Payload resmi ke BE AJT: idPermintaanPola + panjang (float, cm) + layout (koordinat).
         emitStatus({
           idPermintaanPola: result.idPermintaanPola,
           panjang: result.totalLengthCm,
+          layout: result.layout,
         });
       } catch (err) {
         const error = toAgentError(err);
@@ -137,6 +138,7 @@ async function runCli(payloadPath: string): Promise<void> {
     log.info("Payload ke BE AJT (job:status)", {
       idPermintaanPola: result.idPermintaanPola,
       panjang: result.totalLengthCm,
+      layout: result.layout,
     });
     console.log(JSON.stringify(result, null, 2));
   } catch (err) {

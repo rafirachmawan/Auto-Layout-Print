@@ -122,7 +122,47 @@ public static class CorelNativeCdrExporter {
             Shape sh = page.Shapes[i];
             if (sh.StaticID == staticId) return sh;
         }
+        // Fallback: cari di dalam grup container (format pola AJT baru)
+        for (int i = 1; i <= count; i++) {
+            Shape found = FindSubShapeByStaticId(page.Shapes[i], staticId, 0);
+            if (found != null) return found;
+        }
         return null;
+    }
+
+    private static bool ContainsNeededChild(Shape parent, HashSet<int> neededIds, int depth) {
+        if (parent == null || depth > 8) return false;
+        try {
+            if (parent.Type == cdrShapeType.cdrGroupShape && parent.Shapes != null) {
+                int c = parent.Shapes.Count;
+                for (int i = 1; i <= c; i++) {
+                    Shape sub = parent.Shapes[i];
+                    if (neededIds.Contains(sub.StaticID)) return true;
+                    if (ContainsNeededChild(sub, neededIds, depth + 1)) return true;
+                }
+            }
+        } catch { }
+        return false;
+    }
+
+    // Lepas grup container terluar bila bagian yang dibutuhkan berada di dalamnya (jangan ungroup bagian itu sendiri!)
+    private static void ExposeNeededShapesOnPage(Page pg, HashSet<int> neededIds) {
+        if (neededIds == null || neededIds.Count == 0) return;
+        for (int pass = 0; pass < 10; pass++) {
+            List<Shape> toUngroup = new List<Shape>();
+            int cnt = pg.Shapes.Count;
+            for (int i = 1; i <= cnt; i++) {
+                Shape sh = pg.Shapes[i];
+                if (neededIds.Contains(sh.StaticID)) continue;
+                if (sh.Type == cdrShapeType.cdrGroupShape && ContainsNeededChild(sh, neededIds, 0)) {
+                    toUngroup.Add(sh);
+                }
+            }
+            if (toUngroup.Count == 0) break;
+            foreach (Shape grp in toUngroup) {
+                try { grp.Ungroup(); } catch { }
+            }
+        }
     }
 
     private static Shape FindSubShapeByStaticId(Shape parent, int staticId, int depth) {
@@ -239,6 +279,10 @@ public static class CorelNativeCdrExporter {
                         continue;
                     }
 
+                    if (!needWholePageOnFirst && neededStaticIdsOnFirst.Count > 0) {
+                        ExposeNeededShapesOnPage(pg, neededStaticIdsOnFirst);
+                    }
+
                     List<Shape> toDelete = new List<Shape>();
                     for (int sIdx = 1; sIdx <= pg.Shapes.Count; sIdx++) {
                         Shape sh = pg.Shapes[sIdx];
@@ -246,12 +290,6 @@ public static class CorelNativeCdrExporter {
                             if (pIdx > 1) {
                                 sh.MoveToLayer(outDoc.Pages[1].ActiveLayer);
                             }
-                            try {
-                                double origA = sh.RotationAngle;
-                                if (Math.Abs(origA) > 0.05 && Math.Abs(origA - 360.0) > 0.05) {
-                                    sh.RotationAngle = 0;
-                                }
-                            } catch { }
                             int remSubId;
                             if (removeSubByStaticId.TryGetValue(sh.StaticID, out remSubId) && remSubId > 0 && remSubId != sh.StaticID) {
                                 Shape qrSub = FindSubShapeByStaticId(sh, remSubId, 0);
@@ -352,12 +390,6 @@ public static class CorelNativeCdrExporter {
                             ShapeRange sr = outDoc.SelectionRange;
                             if (sr != null && sr.Count > 0) {
                                 Shape mShape = (sr.Count > 1) ? sr.Group() : sr[1];
-                                try {
-                                    double origA = mShape.RotationAngle;
-                                    if (Math.Abs(origA) > 0.05 && Math.Abs(origA - 360.0) > 0.05) {
-                                        mShape.RotationAngle = 0;
-                                    }
-                                } catch { }
                                 string mKey = req.CdrPath + "|" + req.PageIndex + "|" + req.ShapeStaticId;
                                 masterShapes[mKey] = mShape;
                                 mShape.SetPosition(pageLeft - rollWidthCm - 100, pageTop + 100);
@@ -387,6 +419,7 @@ public static class CorelNativeCdrExporter {
                 }
             }
             Dictionary<string, Shape> rotatedMasters = new Dictionary<string, Shape>();
+            Dictionary<string, double[]> rotatedPivotOffsets = new Dictionary<string, double[]>();
             bool cmdGroupStarted = false;
             try {
                 outDoc.BeginCommandGroup("AutoLayoutExport");
@@ -400,6 +433,9 @@ public static class CorelNativeCdrExporter {
                     bool alreadyTransformed = false;
                     double unrotShapeW = 0.0;
                     double unrotShapeH = 0.0;
+                    bool hasPivotOffset = false;
+                    double pivotToLeft = 0.0;
+                    double pivotToTop = 0.0;
 
                     if (hasCdr) {
                         string masterKey = item.CdrPath + "|" + item.PageIndex + "|" + item.ShapeStaticId;
@@ -410,6 +446,12 @@ public static class CorelNativeCdrExporter {
                             string rotKey = masterKey + "|" + Math.Round(item.RotationDeg, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + (mirrorExport ? "M" : "N");
                             if (!item.AllowResize && rotatedMasters.ContainsKey(rotKey)) {
                                 placedShape = rotatedMasters[rotKey].Duplicate(0, 0);
+                                double[] cachedOff;
+                                if (rotatedPivotOffsets.TryGetValue(rotKey, out cachedOff)) {
+                                    pivotToLeft = cachedOff[0];
+                                    pivotToTop = cachedOff[1];
+                                    hasPivotOffset = true;
+                                }
                                 alreadyTransformed = true;
                             } else {
                                 placedShape = masterShapes[masterKey].Duplicate(0, 0);
@@ -425,18 +467,32 @@ public static class CorelNativeCdrExporter {
                                         unrotShapeH = curH * scale;
                                     }
                                 }
+                                double preRotCX = placedShape.CenterX;
+                                double preRotCY = placedShape.CenterY;
                                 if (Math.Abs(item.RotationDeg) > 0.01) {
+                                    try {
+                                        placedShape.RotationCenterX = preRotCX;
+                                        placedShape.RotationCenterY = preRotCY;
+                                    } catch { }
                                     placedShape.Rotate(-item.RotationDeg);
                                 }
+                                double pivotX = preRotCX;
+                                double pivotY = preRotCY;
                                 if (mirrorExport) {
+                                    double curCX = placedShape.CenterX;
                                     placedShape.Flip(cdrFlipAxes.cdrFlipHorizontal);
+                                    pivotX = 2.0 * curCX - preRotCX;
                                 }
+                                pivotToLeft = placedShape.LeftX - pivotX;
+                                pivotToTop = placedShape.TopY - pivotY;
+                                hasPivotOffset = true;
                                 alreadyTransformed = true;
                                 int useCount;
                                 if (!item.AllowResize && rotKeyCounts.TryGetValue(rotKey, out useCount) && useCount > 1) {
                                     Shape rotCache = placedShape.Duplicate(0, 0);
                                     rotCache.SetPosition(pageLeft - rollWidthCm - 100, pageTop + 100);
                                     rotatedMasters[rotKey] = rotCache;
+                                    rotatedPivotOffsets[rotKey] = new double[] { pivotToLeft, pivotToTop };
                                 }
                             }
                         }
@@ -501,8 +557,13 @@ public static class CorelNativeCdrExporter {
 
                             double shapeCenterX = visCenterX - dxRot;
                             double shapeCenterY = visCenterY + dyRot;
-                            leftCm = shapeCenterX - actualW * 0.5;
-                            topCm = shapeCenterY + actualH * 0.5;
+                            if (hasPivotOffset) {
+                                leftCm = shapeCenterX + pivotToLeft;
+                                topCm = shapeCenterY + pivotToTop;
+                            } else {
+                                leftCm = shapeCenterX - actualW * 0.5;
+                                topCm = shapeCenterY + actualH * 0.5;
+                            }
                         } else {
                             if (actualW > item.WCm + 0.2) {
                                 leftCm -= (actualW - item.WCm) * 0.5;
@@ -539,6 +600,11 @@ public static class CorelNativeCdrExporter {
             outDoc.ClearSelection();
             try { app.Optimization = false; } catch { }
             try { app.EventsEnabled = true; } catch { }
+            try {
+                outDoc.Unit = cdrUnit.cdrMillimeter;
+                outDoc.Rulers.HUnits = cdrUnit.cdrMillimeter;
+                outDoc.Rulers.VUnits = cdrUnit.cdrMillimeter;
+            } catch { }
             if (firstCdrPath != null) {
                 try {
                     outDoc.Save();
@@ -587,7 +653,44 @@ function Find-ExportShapeIdispatch($page, [int]$staticId) {
         $sh = $page.Shapes.Item($i)
         if ([int]$sh.StaticID -eq $staticId) { return $sh }
     }
+    for ($i = 1; $i -le $cnt; $i++) {
+        $found = Find-ExportSubShapeIdispatch $page.Shapes.Item($i) $staticId 0
+        if ($null -ne $found) { return $found }
+    }
     return $null
+}
+
+function Test-ContainsNeededChildIdispatch($parent, $neededIds, [int]$depth) {
+    if ($null -eq $parent -or $depth -gt 8) { return $false }
+    try {
+        if ([int]$parent.Type -eq 7 -and $null -ne $parent.Shapes) {
+            $c = [int]$parent.Shapes.Count
+            for ($i = 1; $i -le $c; $i++) {
+                $sub = $parent.Shapes.Item($i)
+                if ($neededIds.ContainsKey([int]$sub.StaticID)) { return $true }
+                if (Test-ContainsNeededChildIdispatch $sub $neededIds ($depth + 1)) { return $true }
+            }
+        }
+    } catch { }
+    return $false
+}
+
+function Expose-NeededShapesOnPageIdispatch($pg, $neededIds) {
+    if ($null -eq $neededIds -or $neededIds.Count -eq 0) { return }
+    for ($pass = 0; $pass -lt 10; $pass++) {
+        $toUngroup = @()
+        $cnt = [int]$pg.Shapes.Count
+        for ($i = 1; $i -le $cnt; $i++) {
+            $sh = $pg.Shapes.Item($i)
+            $sid = [int]$sh.StaticID
+            if ($neededIds.ContainsKey($sid)) { continue }
+            if ([int]$sh.Type -eq 7 -and (Test-ContainsNeededChildIdispatch $sh $neededIds 0)) {
+                $toUngroup += $sh
+            }
+        }
+        if ($toUngroup.Count -eq 0) { break }
+        foreach ($grp in $toUngroup) { try { $grp.Ungroup() } catch { } }
+    }
 }
 
 function Find-ExportSubShapeIdispatch($parent, [int]$staticId, [int]$depth) {
@@ -661,6 +764,9 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
                     $masterShapes["$firstCdrPath|$pIdx|0"] = $wholeGrp
                     continue
                 }
+                if (-not $needWhole -and $neededIds.Count -gt 0) {
+                    Expose-NeededShapesOnPageIdispatch $pg $neededIds
+                }
                 $toDel = @()
                 $sc = [int]$pg.Shapes.Count
                 for ($sIdx = 1; $sIdx -le $sc; $sIdx++) {
@@ -668,10 +774,6 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
                     $sid = [int]$sh.StaticID
                     if ($neededIds.ContainsKey($sid)) {
                         if ($pIdx -gt 1) { $sh.MoveToLayer($outDoc.Pages.Item(1).ActiveLayer) }
-                        try {
-                            $oa = [double]$sh.RotationAngle
-                            if ([math]::Abs($oa) -gt 0.05 -and [math]::Abs($oa - 360.0) -gt 0.05) { $sh.RotationAngle = 0 }
-                        } catch { }
                         if ($remSubMap.ContainsKey($sid)) {
                             $qrSub = Find-ExportSubShapeIdispatch $sh ([int]$remSubMap[$sid]) 0
                             if ($null -ne $qrSub) { try { $qrSub.Delete() } catch { } }
@@ -739,10 +841,6 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
                         $sr = $outDoc.SelectionRange
                         if ($null -ne $sr -and [int]$sr.Count -gt 0) {
                             $placedShape = if ([int]$sr.Count -gt 1) { $sr.Group() } else { $sr.Item(1) }
-                            try {
-                                $oa = [double]$placedShape.RotationAngle
-                                if ([math]::Abs($oa) -gt 0.05 -and [math]::Abs($oa - 360.0) -gt 0.05) { $placedShape.RotationAngle = 0 }
-                            } catch { }
                             $clone = $placedShape.Duplicate(0, 0)
                             $clone.SetPosition($pageLeft - $rollWidthCm - 100, $pageTop + 100)
                             $masterShapes[$mKey] = $clone
@@ -774,7 +872,15 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
                     $unrotH = $unrotH * $sc
                 }
             }
-            if ([math]::Abs($item.RotationDeg) -gt 0.01) { $placedShape.Rotate(-$item.RotationDeg) }
+            $preRotCX = [double]$placedShape.CenterX
+            $preRotCY = [double]$placedShape.CenterY
+            if ([math]::Abs($item.RotationDeg) -gt 0.01) {
+                try {
+                    $placedShape.RotationCenterX = $preRotCX
+                    $placedShape.RotationCenterY = $preRotCY
+                } catch { }
+                $placedShape.Rotate(-$item.RotationDeg)
+            }
             if (-not $hasCdr -and $item.WCm -gt 0.01 -and $item.HCm -gt 0.01) {
                 $placedShape.SetSize($item.WCm, $item.HCm)
             }
@@ -783,7 +889,15 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
             $boxTopCm = $pageTop - $item.YCm
             $leftCm = $boxLeftCm
             $topCm = $boxTopCm
-            if ($mirrorExport) { $placedShape.Flip(1) }
+            $pivotX = $preRotCX
+            $pivotY = $preRotCY
+            if ($mirrorExport) {
+                $curCX = [double]$placedShape.CenterX
+                $placedShape.Flip(1)
+                $pivotX = 2.0 * $curCX - $preRotCX
+            }
+            $pivotToLeft = [double]$placedShape.LeftX - $pivotX
+            $pivotToTop = [double]$placedShape.TopY - $pivotY
             $mod90 = [math]::Abs($item.RotationDeg % 90.0)
             $isDiag = ($mod90 -gt 0.1 -and $mod90 -lt 89.9)
             $hasTrimOff = ([math]::Abs($item.TrimOffsetXNorm) -gt 0.001 -or [math]::Abs($item.TrimOffsetYNorm) -gt 0.001)
@@ -804,8 +918,8 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
                     $dyRot = $dx0 * $sinR + $dy0 * $cosR
                     if ($mirrorExport) { $dxRot = -$dxRot }
 
-                    $leftCm = ($visCenterX - $dxRot) - $aw * 0.5
-                    $topCm = ($visCenterY + $dyRot) + $ah * 0.5
+                    $leftCm = ($visCenterX - $dxRot) + $pivotToLeft
+                    $topCm = ($visCenterY + $dyRot) + $pivotToTop
                 } else {
                     if ($aw -gt ($item.WCm + 0.2)) { $leftCm -= ($aw - $item.WCm) * 0.5 }
                     if ($ah -gt ($item.HCm + 0.2)) { $topCm += ($ah - $item.HCm) * 0.5 }
@@ -824,6 +938,11 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
         $outDoc.ClearSelection()
         try { $app.Optimization = $false } catch { }
         try { $app.EventsEnabled = $true } catch { }
+        try {
+            $outDoc.Unit = 3
+            $outDoc.Rulers.HUnits = 3
+            $outDoc.Rulers.VUnits = 3
+        } catch { }
         if ($firstCdrPath) {
             try {
                 $outDoc.Save()

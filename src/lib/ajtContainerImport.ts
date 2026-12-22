@@ -28,6 +28,7 @@ interface RenderedTarget {
 export interface AjtImportedItem {
   kodeDesign: string;
   kodeBagian: string;
+  linkDesign?: string;
   qty: number;
   fileName: string;
   pngBase64: string;
@@ -411,6 +412,7 @@ export async function importAjtPola(params: {
       items.push({
         kodeDesign,
         kodeBagian: label,
+        linkDesign: link,
         qty: 1,
         fileName: `${label}.png`,
         pngBase64: `data:image/png;base64,${buf.toString('base64')}`,

@@ -1,0 +1,172 @@
+{
+  "idPermintaanPola": "tes-manual-003",
+  "lebar": 180,
+  "marginX": 0,
+  "marginY": 0,
+  "pola": [
+    {
+      "linkDesign": "https://s3.alamjaya.tech/design-cdr/de13f7b8-5e7d-409f-8c7b-8add20297f90-M_DAN_XXL_POLA_DESIGN.cdr",
+      "ukuran": ["M"]
+    }
+  ],
+  "layout": {
+    "rollWidthCm": 180,
+    "sideMarginCm": 0,
+    "topBottomMarginCm": 0,
+    "gapCm": 0.2,
+    "allowRotation": true,
+    "totalLengthCm": 111.73,
+    "totalItemsPlaced": 11,
+    "placedItems": [
+      {
+        "fileName": "M_bagian9.png",
+        "partId": 37,
+        "sheetIndex": 0,
+        "xCm": 111.778,
+        "yCm": 2.142,
+        "wCm": 68.02,
+        "hCm": 56,
+        "rotated": true,
+        "rotationDeg": 90
+      },
+      {
+        "fileName": "M_bagian11.png",
+        "partId": 43,
+        "sheetIndex": 0,
+        "xCm": 43.557,
+        "yCm": 0.201,
+        "wCm": 68.02,
+        "hCm": 56,
+        "rotated": true,
+        "rotationDeg": 90
+      },
+      {
+        "fileName": "M_bagian8.png",
+        "partId": 34,
+        "sheetIndex": 0,
+        "xCm": 0.28,
+        "yCm": 24.401,
+        "wCm": 46.08,
+        "hCm": 56.273,
+        "rotated": false,
+        "rotationDeg": 177.95,
+        "origWCm": 46,
+        "origHCm": 56.01,
+        "centerOffsetXCm": 22.547,
+        "centerOffsetYCm": 28.09
+      },
+      {
+        "fileName": "M_bagian10.png",
+        "partId": 40,
+        "sheetIndex": 0,
+        "xCm": 37.016,
+        "yCm": 52.214,
+        "wCm": 49.877,
+        "hCm": 59.515,
+        "rotated": false,
+        "rotationDeg": 198.75,
+        "origWCm": 46,
+        "origHCm": 56.01,
+        "centerOffsetXCm": 26.703,
+        "centerOffsetYCm": 31.236
+      },
+      {
+        "fileName": "M_bagian2.png",
+        "partId": 28,
+        "sheetIndex": 0,
+        "xCm": 84.351,
+        "yCm": 78.663,
+        "wCm": 41.477,
+        "hCm": 32.852,
+        "rotated": false,
+        "rotationDeg": 354.56,
+        "origWCm": 42.1,
+        "origHCm": 31.07,
+        "centerOffsetXCm": 21.405,
+        "centerOffsetYCm": 17.46
+      },
+      {
+        "fileName": "M_bagian1.png",
+        "partId": 27,
+        "sheetIndex": 0,
+        "xCm": 0.201,
+        "yCm": 80.732,
+        "wCm": 42,
+        "hCm": 31,
+        "rotated": false,
+        "rotationDeg": 0
+      },
+      {
+        "fileName": "M_bagian4.png",
+        "partId": 30,
+        "sheetIndex": 0,
+        "xCm": 0.581,
+        "yCm": 0.465,
+        "wCm": 44.603,
+        "hCm": 23.698,
+        "rotated": false,
+        "rotationDeg": 0.2,
+        "origWCm": 44.6,
+        "origHCm": 23.58,
+        "centerOffsetXCm": 22.29,
+        "centerOffsetYCm": 11.853
+      },
+      {
+        "fileName": "M_bagian5.png",
+        "partId": 31,
+        "sheetIndex": 0,
+        "xCm": 86.734,
+        "yCm": 53.919,
+        "wCm": 44.434,
+        "hCm": 27.268,
+        "rotated": false,
+        "rotationDeg": 353.55,
+        "origWCm": 44.6,
+        "origHCm": 23.58,
+        "centerOffsetXCm": 22.587,
+        "centerOffsetYCm": 13.752
+      },
+      {
+        "fileName": "M_bagian6.png",
+        "partId": 32,
+        "sheetIndex": 0,
+        "xCm": 127.794,
+        "yCm": 60.07,
+        "wCm": 26.852,
+        "hCm": 40.426,
+        "rotated": false,
+        "rotationDeg": 182.43,
+        "origWCm": 25.6,
+        "origHCm": 39.69,
+        "centerOffsetXCm": 13.275,
+        "centerOffsetYCm": 20.056
+      },
+      {
+        "fileName": "M_bagian7.png",
+        "partId": 33,
+        "sheetIndex": 0,
+        "xCm": 153.326,
+        "yCm": 58.861,
+        "wCm": 26.474,
+        "hCm": 39.719,
+        "rotated": false,
+        "rotationDeg": 182.7,
+        "origWCm": 25.6,
+        "origHCm": 39.69,
+        "centerOffsetXCm": 13.72,
+        "centerOffsetYCm": 20.048
+      },
+      {
+        "fileName": "M_bagian3.png",
+        "partId": 29,
+        "sheetIndex": 0,
+        "xCm": 122.786,
+        "yCm": 100.734,
+        "wCm": 57,
+        "hCm": 10.99,
+        "rotated": false,
+        "rotationDeg": 0
+      }
+    ]
+  }
+}
