@@ -30,6 +30,7 @@
     "@types/pngjs": "^6.0.5",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@yao-pkg/pkg": "^6.27.0",
     "esbuild": "0.24.0",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",

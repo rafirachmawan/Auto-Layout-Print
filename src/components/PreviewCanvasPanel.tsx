@@ -71,7 +71,7 @@ export function PreviewCanvasPanel({
     panX: 0,
     panY: 0,
   });
-  const [darkSheetBg, setDarkSheetBg] = useState(false);
+  const [darkSheetBg, setDarkSheetBg] = useState(true);
 
   // Load images for preview canvas into cache
   useEffect(() => {
@@ -143,8 +143,8 @@ export function PreviewCanvasPanel({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
-    // Workspace background
-    ctx.fillStyle = '#e2e8f0';
+    // Workspace background (matches CorelDRAW dark gray when darkSheetBg is active)
+    ctx.fillStyle = darkSheetBg ? '#3f3f3f' : '#e2e8f0';
     ctx.fillRect(0, 0, width, height);
 
     const sheets =
@@ -191,9 +191,9 @@ export function PreviewCanvasPanel({
       pCanvas.height = tile * 2;
       const pCtx = pCanvas.getContext('2d');
       if (pCtx) {
-        pCtx.fillStyle = darkSheetBg ? '#1e293b' : '#ffffff';
+        pCtx.fillStyle = darkSheetBg ? '#4a4a4a' : '#ffffff';
         pCtx.fillRect(0, 0, tile * 2, tile * 2);
-        pCtx.fillStyle = darkSheetBg ? '#334155' : '#f1f5f9';
+        pCtx.fillStyle = darkSheetBg ? '#4a4a4a' : '#f1f5f9';
         pCtx.fillRect(tile, 0, tile, tile);
         pCtx.fillRect(0, tile, tile, tile);
         checkerPattern = ctx.createPattern(pCanvas, 'repeat');
@@ -228,7 +228,7 @@ export function PreviewCanvasPanel({
         ctx.fillRect(0, 0, sheetW, sH);
         ctx.restore();
       } else {
-        ctx.fillStyle = darkSheetBg ? '#1e293b' : '#ffffff';
+        ctx.fillStyle = darkSheetBg ? '#4a4a4a' : '#ffffff';
         ctx.fillRect(sOriginX, sOriginY, sheetW, sH);
       }
 

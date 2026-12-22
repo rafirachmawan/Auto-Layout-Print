@@ -30,8 +30,8 @@ export interface AjtJobRequest {
 export interface NormalizedJob {
   idPermintaanPola: string;
   lebar: number;
-  marginX: number;
-  marginY: number;
+  marginX: number | null;
+  marginY: number | null;
   gapCm: number | null;
   pola: AjtPolaEntry[];
 }

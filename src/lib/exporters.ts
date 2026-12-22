@@ -731,7 +731,12 @@ export async function exportCdrNativeCmyk(
     }
 
     if (sheets.length === 1) {
-      triggerDirectDownload(data.downloadUrl, data.fileName || fileName);
+      const dlRes = await fetch(data.downloadUrl);
+      if (!dlRes.ok) {
+        throw new Error('Gagal mengunduh file CDR dari server.');
+      }
+      const cdrBlob = await dlRes.blob();
+      triggerDownload(cdrBlob, data.fileName || fileName);
     } else if (data.token) {
       exportedParts.push({
         token: data.token,
@@ -747,7 +752,12 @@ export async function exportCdrNativeCmyk(
     const zipUrl = `/api/export-cdr?zipParts=${encodeURIComponent(
       JSON.stringify(exportedParts)
     )}&name=${encodeURIComponent(zipName)}`;
-    triggerDirectDownload(zipUrl, zipName);
+    const zipRes = await fetch(zipUrl);
+    if (!zipRes.ok) {
+      throw new Error('Gagal mengunduh arsip ZIP CDR dari server.');
+    }
+    const zipBlob = await zipRes.blob();
+    triggerDownload(zipBlob, zipName);
   }
 }
 

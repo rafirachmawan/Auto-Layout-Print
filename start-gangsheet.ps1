@@ -63,7 +63,7 @@ function Ensure-AppShortcuts {
         $scriptFile = Join-Path $PSScriptRoot "start-gangsheet.ps1"
         $iconFile = Join-Path $PSScriptRoot "app.ico"
         $iconLoc = if (Test-Path $iconFile) { "$iconFile,0" } else { "$psExe,0" }
-        $argsStr = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$scriptFile`""
+        $argsStr = "-NoProfile -ExecutionPolicy Bypass -File `"$scriptFile`""
 
         $targets = @()
         $desktopDir = [Environment]::GetFolderPath("Desktop")
@@ -99,7 +99,7 @@ function Ensure-AppShortcuts {
                 $sc.Arguments = $argsStr
                 $sc.WorkingDirectory = $PSScriptRoot
                 $sc.Description = "Auto Gang Sheet Builder"
-                $sc.WindowStyle = 7
+                $sc.WindowStyle = 1
                 $sc.IconLocation = $iconLoc
                 $sc.Save()
             }
@@ -148,12 +148,16 @@ if (-not (Test-PortOpen -Port $port)) {
     $env:PORT = "$port"
     $env:HOSTNAME = "127.0.0.1"
 
+    Write-Host "============================================" -ForegroundColor Cyan
+    Write-Host "  Auto Gang Sheet Builder - Server Log" -ForegroundColor Cyan
+    Write-Host "  URL: $url" -ForegroundColor Green
+    Write-Host "============================================" -ForegroundColor Cyan
+    Write-Host "Menyalakan server..."
+
     $serverProc = Start-Process -FilePath $nodeExe `
         -ArgumentList $serverArgs `
         -WorkingDirectory $PSScriptRoot `
-        -RedirectStandardOutput $logOut `
-        -RedirectStandardError $logErr `
-        -WindowStyle Hidden `
+        -NoNewWindow `
         -PassThru
 
     for ($i = 0; $i -lt 60; $i++) {
@@ -162,6 +166,7 @@ if (-not (Test-PortOpen -Port $port)) {
         }
         Start-Sleep -Milliseconds 250
     }
+    Write-Host "Server aktif di $url (biarkan jendela ini terbuka untuk melihat log)." -ForegroundColor Green
 }
 
 $edgePaths = @(

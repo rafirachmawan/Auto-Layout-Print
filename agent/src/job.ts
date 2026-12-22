@@ -38,14 +38,20 @@ export function normalizeJob(raw: AjtJobRequest): NormalizedJob {
     throw new AgentError("INVALID_PAYLOAD", "Field 'lebar' wajib diisi dan lebih dari 0 cm.");
   }
 
-  const marginX = toNumber(raw.marginX ?? 0);
-  const marginY = toNumber(raw.marginY ?? 0);
-  const gapRaw = toNumber(raw.gapCm ?? 0);
-  if (marginX === null || marginX < 0 || marginY === null || marginY < 0) {
+  const marginX =
+    raw.marginX === undefined || raw.marginX === null ? null : toNumber(raw.marginX);
+  const marginY =
+    raw.marginY === undefined || raw.marginY === null ? null : toNumber(raw.marginY);
+  const gapRaw =
+    raw.gapCm === undefined || raw.gapCm === null ? null : toNumber(raw.gapCm);
+  if (
+    (raw.marginX !== undefined && raw.marginX !== null && (marginX === null || marginX < 0)) ||
+    (raw.marginY !== undefined && raw.marginY !== null && (marginY === null || marginY < 0))
+  ) {
     throw new AgentError("INVALID_PAYLOAD", "Field 'marginX' dan 'marginY' tidak boleh negatif.");
   }
-  const gapCm = raw.gapCm === undefined || raw.gapCm === null ? null : gapRaw;
-  if (gapCm !== null && (gapCm === null || gapCm < 0)) {
+  const gapCm = gapRaw;
+  if (raw.gapCm !== undefined && raw.gapCm !== null && (gapCm === null || gapCm < 0)) {
     throw new AgentError("INVALID_PAYLOAD", "Field 'gapCm' tidak boleh negatif.");
   }
 
@@ -99,11 +105,16 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
   const job = normalizeJob(raw);
   const started = performance.now();
 
+  const sideMarginCm = job.marginX ?? config.sideMarginCm;
+  const topBottomMarginCm = job.marginY ?? config.topBottomMarginCm;
+  const gapCm = job.gapCm ?? config.gapCm;
+
   log.info("Job diterima", {
     idPermintaanPola: job.idPermintaanPola,
     lebar: job.lebar,
-    marginX: job.marginX,
-    marginY: job.marginY,
+    marginX: sideMarginCm,
+    marginY: topBottomMarginCm,
+    gapCm,
     pola: job.pola,
   });
 
@@ -143,9 +154,9 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
 
   const outcome = await packWithSparrow(items, {
     rollWidthCm: job.lebar,
-    sideMarginCm: job.marginX,
-    topBottomMarginCm: job.marginY,
-    gapCm: job.gapCm ?? config.gapCm,
+    sideMarginCm,
+    topBottomMarginCm,
+    gapCm,
     allowRotation: config.allowRotation,
   });
 

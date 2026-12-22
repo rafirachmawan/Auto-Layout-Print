@@ -62,6 +62,7 @@ function startSocket(): Socket | null {
   const queue = new FifoQueue();
 
   const emitStatus = (payload: Record<string, unknown>) => {
+    log.info("Kirim job:status ke AJT", payload);
     socket.emit("job:status", payload);
   };
 
@@ -133,17 +134,26 @@ async function runCli(payloadPath: string): Promise<void> {
 
   try {
     const result = await runJob(parsed as never);
+    log.info("Payload ke BE AJT (job:status)", {
+      idPermintaanPola: result.idPermintaanPola,
+      panjang: result.totalLengthCm,
+    });
     console.log(JSON.stringify(result, null, 2));
   } catch (err) {
     const error = toAgentError(err);
+    const idPermintaanPola =
+      typeof (parsed as { idPermintaanPola?: unknown })?.idPermintaanPola === "string"
+        ? (parsed as { idPermintaanPola?: string }).idPermintaanPola
+        : "";
+    log.info("Payload ke BE AJT (job:status)", {
+      idPermintaanPola,
+      error: error.message,
+    });
     console.error(
       JSON.stringify(
         {
           ok: false,
-          idPermintaanPola:
-            typeof (parsed as { idPermintaanPola?: unknown })?.idPermintaanPola === "string"
-              ? (parsed as { idPermintaanPola?: string }).idPermintaanPola
-              : "",
+          idPermintaanPola,
           code: error.code,
           message: error.message,
         },

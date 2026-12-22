@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { toAgentError } from "./errors";
 import { runJob } from "./job";
+import { log } from "./logger";
 import type { AjtJobRequest } from "./types";
 
 async function main(): Promise<void> {
@@ -21,12 +22,22 @@ async function main(): Promise<void> {
 
   const raw = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
 
+  let parsedPayload: AjtJobRequest | undefined;
   try {
     const payload = JSON.parse(raw) as AjtJobRequest;
+    parsedPayload = payload;
     const result = await runJob(payload);
+    log.info("Payload ke BE AJT (job:status)", {
+      idPermintaanPola: result.idPermintaanPola,
+      panjang: result.totalLengthCm,
+    });
     console.log(JSON.stringify(result, null, 2));
   } catch (err) {
     const error = toAgentError(err);
+    log.info("Payload ke BE AJT (job:status)", {
+      idPermintaanPola: parsedPayload?.idPermintaanPola ?? "",
+      error: error.message,
+    });
     console.error(
       JSON.stringify({ ok: false, code: error.code, message: error.message }, null, 2),
     );

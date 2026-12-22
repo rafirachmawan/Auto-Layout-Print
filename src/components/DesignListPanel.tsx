@@ -203,6 +203,44 @@ export function DesignListPanel({
 
   return (
     <aside className="flex h-full flex-col overflow-y-auto border-b border-slate-200 bg-slate-50/60 p-3.5 pb-6 space-y-3.5 lg:border-b-0 lg:border-r">
+      {/* Nama Layout & Catatan */}
+      <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs space-y-2">
+        <div>
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-[11px] font-semibold text-slate-700">
+              Nama Layout <span className="text-red-500">*</span>
+            </label>
+            <span className="text-[10px] font-medium text-red-500">
+              Wajib diisi untuk Download CDR, JSON &amp; Preview
+            </span>
+          </div>
+          <input
+            type="text"
+            value={namaLayout}
+            onChange={(e) => onChangeNamaLayout(e.target.value)}
+            placeholder="Contoh: HODIE-A01"
+            className={`mt-1 h-8 w-full rounded-md border px-2.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none ${
+              !namaLayout.trim() && items.length > 0
+                ? 'border-amber-400 bg-amber-50/40 focus:border-blue-500'
+                : 'border-slate-300 bg-white focus:border-blue-500'
+            }`}
+          />
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-medium text-slate-600">
+            Catatan
+          </label>
+          <textarea
+            rows={2}
+            value={catatan}
+            onChange={(e) => onChangeCatatan(e.target.value)}
+            placeholder="Catatan produksi (opsional)..."
+            className="mt-1 w-full resize-none rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+          />
+        </div>
+      </div>
+
       {/* Section 1: Desain yang mau dicetak */}
       <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
         <div className="mb-2.5 flex items-center justify-between gap-2">
@@ -958,43 +996,6 @@ export function DesignListPanel({
               />
               <span>Mirror horizontal (Polyflex)</span>
             </label>
-          </div>
-
-          <div className="space-y-2 border-t border-slate-100 pt-2.5">
-            <div>
-              <div className="flex items-center justify-between">
-                <label className="text-[11px] font-semibold text-slate-700">
-                  Nama Layout <span className="text-red-500">*</span>
-                </label>
-                <span className="text-[10px] font-medium text-red-500">
-                  Wajib diisi untuk Download CDR, JSON &amp; Preview
-                </span>
-              </div>
-              <input
-                type="text"
-                value={namaLayout}
-                onChange={(e) => onChangeNamaLayout(e.target.value)}
-                placeholder="Contoh: HODIE-A01"
-                className={`mt-1 h-8 w-full rounded-md border px-2.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none ${
-                  !namaLayout.trim() && items.length > 0
-                    ? 'border-amber-400 bg-amber-50/40 focus:border-blue-500'
-                    : 'border-slate-300 bg-white focus:border-blue-500'
-                }`}
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-medium text-slate-600">
-                Catatan
-              </label>
-              <textarea
-                rows={2}
-                value={catatan}
-                onChange={(e) => onChangeCatatan(e.target.value)}
-                placeholder="Catatan produksi (opsional)..."
-                className="mt-1 w-full resize-none rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
-              />
-            </div>
           </div>
 
           {/* Optional: Defect-Aware Nesting (Area Cacat / Kain Bolong) */}
