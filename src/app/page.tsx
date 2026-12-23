@@ -13,6 +13,7 @@ import { PreviewCanvasPanel } from "@/components/PreviewCanvasPanel";
 import { RegionPickerModal } from "@/components/RegionPickerModal";
 import { useGangSheetWorker } from "@/hooks/useGangSheetWorker";
 import { readPngEmbeddedDpi, rotatePngBlobByAngle } from "@/lib/autoTrim";
+import { planMarkerLayers } from "@/lib/markerPlanner";
 import {
   exportCdrNativeCmyk,
   exportLayoutMetadataJson,
@@ -48,6 +49,7 @@ import {
   CdrSourceRef,
   DesignItem,
   GangSheetConfig,
+  MarkerPlan,
   PackableItem,
   PackingResult,
   PdfSourceRef,
@@ -198,6 +200,14 @@ export default function HomePage() {
   const [isExportingCdr, setIsExportingCdr] = useState(false);
   const [isExportingPreview, setIsExportingPreview] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [markerMode, setMarkerMode] = useState(false);
+  const [markerAllowSplit2, setMarkerAllowSplit2] = useState(true);
+  const [markerTubularMode, setMarkerTubularMode] = useState(true);
+  const [markerPlan, setMarkerPlan] = useState<MarkerPlan | null>(null);
+  const [markerBatchIndex, setMarkerBatchIndex] = useState(0);
+  const [markerVirtualItems, setMarkerVirtualItems] = useState<DesignItem[]>([]);
+  const [isPlanningMarker, setIsPlanningMarker] = useState(false);
+  const [markerProgress, setMarkerProgress] = useState<string | null>(null);
   const [namaLayout, setNamaLayout] = useState<string>("");
   const [catatan, setCatatan] = useState<string>("");
   const [regionPickerItem, setRegionPickerItem] = useState<DesignItem | null>(
@@ -272,6 +282,7 @@ export default function HomePage() {
         gapCm: config.gapCm,
         packingMode: config.packingMode,
         allowRotation: config.allowRotation,
+        sparrowRotationMode: config.sparrowRotationMode ?? "free",
         pricePerMeter: config.pricePerMeter,
         obstacles: (config.obstacles ?? []).map((o) => [
           o.xCm,
@@ -988,6 +999,7 @@ export default function HomePage() {
                 gapCm: nextConfig.gapCm,
                 packingMode: nextConfig.packingMode,
                 allowRotation: nextConfig.allowRotation,
+                sparrowRotationMode: nextConfig.sparrowRotationMode ?? "free",
                 pricePerMeter: nextConfig.pricePerMeter,
                 obstacles: (nextConfig.obstacles ?? []).map((o) => [
                   o.xCm,
@@ -1494,6 +1506,9 @@ export default function HomePage() {
       prev.forEach((i) => URL.revokeObjectURL(i.objectUrl));
       return [];
     });
+    setMarkerPlan(null);
+    setMarkerVirtualItems([]);
+    setMarkerBatchIndex(0);
     setUploadError(null);
     setExportError(null);
   }, []);
@@ -1502,11 +1517,55 @@ export default function HomePage() {
     setConfig((prev) => ({ ...prev, ...patch }));
   }, []);
 
+  const activeMarkerBatch =
+    markerMode && markerPlan
+      ? (markerPlan.batches[markerBatchIndex] ?? markerPlan.batches[0] ?? null)
+      : null;
+
+  const displayItems =
+    markerMode && activeMarkerBatch && markerVirtualItems.length > 0
+      ? markerVirtualItems
+      : itemsWithValidation;
+  const exportItems =
+    markerMode && activeMarkerBatch && markerVirtualItems.length > 0
+      ? markerVirtualItems
+      : items;
+  const displayResult = activeMarkerBatch ? activeMarkerBatch.result : result;
+
+  const handleRunMarkerPlan = useCallback(async () => {
+    if (items.length === 0) return;
+    setUploadError(null);
+    setExportError(null);
+    setIsPlanningMarker(true);
+    setMarkerProgress("Memulai perhitungan Pola Potong (5–6 m)...");
+    try {
+      const { plan, virtualItems } = await planMarkerLayers(items, config, {
+        minLengthCm: 500,
+        maxLengthCm: 600,
+        allowSplit2: markerAllowSplit2,
+        tubularMode: markerTubularMode,
+        onProgress: setMarkerProgress,
+      });
+      setMarkerPlan(plan);
+      setMarkerVirtualItems(virtualItems);
+      setMarkerBatchIndex(0);
+    } catch (err) {
+      setUploadError(
+        err instanceof Error
+          ? err.message
+          : "Gagal menghitung Mode Pola Potong (5–6 m).",
+      );
+    } finally {
+      setIsPlanningMarker(false);
+      setMarkerProgress(null);
+    }
+  }, [items, config, markerAllowSplit2, markerTubularMode]);
+
   const handleExportPdf = useCallback(async () => {
     setExportError(null);
     setIsExportingPdf(true);
     try {
-      await exportPdf1To1(items, config, result);
+      await exportPdf1To1(exportItems, config, displayResult);
     } catch (err) {
       setExportError(
         err instanceof Error ? err.message : "Gagal mengekspor PDF 1:1.",
@@ -1514,7 +1573,7 @@ export default function HomePage() {
     } finally {
       setIsExportingPdf(false);
     }
-  }, [items, config, result]);
+  }, [exportItems, config, displayResult]);
 
   const handleExportCdr = useCallback(async () => {
     if (!namaLayout.trim()) {
@@ -1524,7 +1583,7 @@ export default function HomePage() {
     setExportError(null);
     setIsExportingCdr(true);
     try {
-      await exportCdrNativeCmyk(items, config, result, namaLayout);
+      await exportCdrNativeCmyk(exportItems, config, displayResult, namaLayout);
     } catch (err) {
       setExportError(
         err instanceof Error ? err.message : "Gagal mengekspor CDR CMYK 1:1.",
@@ -1532,7 +1591,7 @@ export default function HomePage() {
     } finally {
       setIsExportingCdr(false);
     }
-  }, [items, config, result, namaLayout]);
+  }, [exportItems, config, displayResult, namaLayout]);
 
   const handleExportJson = useCallback(() => {
     if (!namaLayout.trim()) {
@@ -1541,13 +1600,13 @@ export default function HomePage() {
     }
     setExportError(null);
     try {
-      exportLayoutMetadataJson(namaLayout, result.totalLengthCm, catatan);
+      exportLayoutMetadataJson(namaLayout, displayResult.totalLengthCm, catatan);
     } catch (err) {
       setExportError(
         err instanceof Error ? err.message : "Gagal mengekspor file JSON.",
       );
     }
-  }, [namaLayout, result.totalLengthCm, catatan]);
+  }, [namaLayout, displayResult.totalLengthCm, catatan]);
 
   const handleExportPreview = useCallback(
     async (darkBg: boolean) => {
@@ -1560,7 +1619,13 @@ export default function HomePage() {
       setExportError(null);
       setIsExportingPreview(true);
       try {
-        await exportPreviewOverviewPng(items, config, result, darkBg, namaLayout);
+        await exportPreviewOverviewPng(
+          exportItems,
+          config,
+          displayResult,
+          darkBg,
+          namaLayout,
+        );
       } catch (err) {
         setExportError(
           err instanceof Error ? err.message : "Gagal mengekspor gambar preview.",
@@ -1569,7 +1634,7 @@ export default function HomePage() {
         setIsExportingPreview(false);
       }
     },
-    [items, config, result, namaLayout],
+    [exportItems, config, displayResult, namaLayout],
   );
 
   return (
@@ -1623,21 +1688,40 @@ export default function HomePage() {
             catatan={catatan}
             onChangeNamaLayout={setNamaLayout}
             onChangeCatatan={setCatatan}
+            markerMode={markerMode}
+            onToggleMarkerMode={(enabled) => {
+              setMarkerMode(enabled);
+              if (enabled) {
+                handleUpdateConfig({ sparrowRotationMode: "upright" });
+              }
+            }}
+            markerAllowSplit2={markerAllowSplit2}
+            onToggleMarkerAllowSplit2={setMarkerAllowSplit2}
+            markerTubularMode={markerTubularMode}
+            onToggleMarkerTubularMode={setMarkerTubularMode}
+            markerPlan={markerPlan}
+            markerBatchIndex={markerBatchIndex}
+            onSelectMarkerBatch={setMarkerBatchIndex}
+            isPlanningMarker={isPlanningMarker}
+            markerProgress={markerProgress}
+            onRunMarkerPlan={handleRunMarkerPlan}
           />
         </div>
 
         <div className="min-h-[520px] lg:h-full lg:min-h-0">
           <PreviewCanvasPanel
-            items={itemsWithValidation}
+            items={displayItems}
             config={config}
-            result={result}
-            isLoading={isProcessingFiles || isPacking}
+            result={displayResult}
+            isLoading={isProcessingFiles || isPlanningMarker || (!markerMode && isPacking)}
             loadingText={
               isProcessingFiles
                 ? processingMessage || "Memproses & memotong file desain..."
-                : config.packingMode === "ultra"
-                  ? "Mode Super Hemat: mencari panjang roll terpendek..."
-                  : "Menyusun desain ke kanvas..."
+                : isPlanningMarker
+                  ? markerProgress || "Menghitung Pola Potong 5–6 m & tumpukan..."
+                  : config.packingMode === "ultra"
+                    ? "Mode Super Hemat: mencari panjang roll terpendek..."
+                    : "Menyusun desain ke kanvas..."
             }
             isExportingPdf={isExportingPdf}
             isExportingCdr={isExportingCdr}

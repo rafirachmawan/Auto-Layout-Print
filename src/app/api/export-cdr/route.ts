@@ -230,6 +230,7 @@ interface ClientPlacement {
     pageIndex: number;
     shapeStaticId: number;
     removeSubStaticId?: number;
+    clipHalf?: 'left' | 'right';
   };
 }
 
@@ -319,6 +320,7 @@ export async function POST(request: NextRequest) {
         pageIndex: p.cdrSource?.pageIndex ?? 1,
         shapeStaticId: p.cdrSource?.shapeStaticId ?? 0,
         removeSubStaticId: p.cdrSource?.removeSubStaticId ?? 0,
+        clipHalf: p.cdrSource?.clipHalf ?? '',
         fallbackPngPath: fallbackPngPaths.get(p.itemId) ?? '',
       };
     });

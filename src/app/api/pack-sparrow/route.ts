@@ -123,10 +123,16 @@ export async function POST(req: NextRequest) {
   for (const item of items) {
     if (item.wCm <= 0 || item.hCm <= 0 || item.qty <= 0) continue;
     const minDim = Math.min(item.wCm, item.hCm);
-    const fits =
-      item.lockOrientation || (item.manualRotationDeg ?? 0) !== 0
-        ? item.wCm <= printableW + 1e-4
-        : minDim <= printableW + 1e-4;
+    const rotMode = config.sparrowRotationMode ?? "free";
+    const noSideways =
+      item.lockOrientation ||
+      (item.manualRotationDeg ?? 0) !== 0 ||
+      !config.allowRotation ||
+      rotMode === "upright" ||
+      rotMode === "locked";
+    const fits = noSideways
+      ? item.wCm <= printableW + 1e-4
+      : minDim <= printableW + 1e-4;
     if (!fits) {
       unplacedItemIds.push(item.id);
       continue;
@@ -165,13 +171,21 @@ export async function POST(req: NextRequest) {
           | { mode: "stepped"; step: number }
           | { mode: "discrete"; angles: number[] };
 
+        const rotMode = config.sparrowRotationMode ?? "free";
         if (manualRot !== 0) {
           // Account for +90° strip-to-gangsheet rotation map
           const spAngle = (((manualRot - 90) % 360) + 360) % 360;
           rotation = { mode: "discrete", angles: [spAngle] };
-        } else if (it.lockOrientation || !config.allowRotation) {
+        } else if (
+          it.lockOrientation ||
+          !config.allowRotation ||
+          rotMode === "locked"
+        ) {
           // 270° in sparrow + 90° map = 0° upright
           rotation = { mode: "discrete", angles: [270] };
+        } else if (rotMode === "upright") {
+          // 270° = 0° upright, 90° = 180° inverted upright (searah serat kain, tidak tidur/miring)
+          rotation = { mode: "discrete", angles: [270, 90] };
         } else {
           // Continuous rotation lets sparrow find exact optimal angles (0°, 180°, 23.4°, 45°, 90°, etc.)
           rotation = { mode: "continuous" };

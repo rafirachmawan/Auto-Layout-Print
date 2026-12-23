@@ -24,6 +24,7 @@ import {
   DefectObstacle,
   DesignItem,
   GangSheetConfig,
+  MarkerPlan,
   RollPreset,
 } from '@/types/gangsheet';
 import { DEFAULT_DPI, pxToCmAtDpi } from '@/lib/units';
@@ -51,6 +52,18 @@ interface DesignListPanelProps {
   catatan: string;
   onChangeNamaLayout: (value: string) => void;
   onChangeCatatan: (value: string) => void;
+  markerMode?: boolean;
+  onToggleMarkerMode?: (enabled: boolean) => void;
+  markerAllowSplit2?: boolean;
+  onToggleMarkerAllowSplit2?: (enabled: boolean) => void;
+  markerTubularMode?: boolean;
+  onToggleMarkerTubularMode?: (enabled: boolean) => void;
+  markerPlan?: MarkerPlan | null;
+  markerBatchIndex?: number;
+  onSelectMarkerBatch?: (idx: number) => void;
+  isPlanningMarker?: boolean;
+  markerProgress?: string | null;
+  onRunMarkerPlan?: () => void;
 }
 
 export function DesignListPanel({
@@ -75,6 +88,18 @@ export function DesignListPanel({
   catatan,
   onChangeNamaLayout,
   onChangeCatatan,
+  markerMode = false,
+  onToggleMarkerMode,
+  markerAllowSplit2 = true,
+  onToggleMarkerAllowSplit2,
+  markerTubularMode = true,
+  onToggleMarkerTubularMode,
+  markerPlan = null,
+  markerBatchIndex = 0,
+  onSelectMarkerBatch,
+  isPlanningMarker = false,
+  markerProgress = null,
+  onRunMarkerPlan,
 }: DesignListPanelProps) {
   const inputId = 'gangsheet-png-upload';
   const jsonInputId = 'gangsheet-json-upload';
@@ -997,6 +1022,166 @@ export function DesignListPanel({
               <span>Mirror horizontal (Polyflex)</span>
             </label>
           </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-slate-600">
+                Arah Rotasi Pola
+              </span>
+              <span className="text-[10px] text-slate-400">
+                {(config.sparrowRotationMode ?? "free") === "upright"
+                  ? "Searah serat (tidak tidur)"
+                  : (config.sparrowRotationMode ?? "free") === "locked"
+                    ? "Tegak 0° saja"
+                    : "Semua sudut"}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1 rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
+              {(
+                [
+                  { id: "free", label: "Bebas" },
+                  { id: "upright", label: "Tegak 0°/180°" },
+                  { id: "locked", label: "Kunci 0°" },
+                ] as const
+              ).map((opt) => {
+                const active = (config.sparrowRotationMode ?? "free") === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateConfig({ sparrowRotationMode: opt.id })
+                    }
+                    className={`rounded px-1.5 py-1 font-medium transition ${
+                      active
+                        ? "bg-blue-600 text-white shadow-xs"
+                        : "text-slate-600 hover:bg-white hover:text-slate-900"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Mode Pola Potong (5–6 meter + Tumpukan + Auto Pecah 2) */}
+          {onToggleMarkerMode && (
+            <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 p-2.5 space-y-2">
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-indigo-950">
+                    Mode Pola Potong (5–6 m &amp; Tumpukan)
+                  </div>
+                  <div className="text-[10px] text-indigo-700">
+                    Wajib berdiri (0°/180°), panjang lapis 5–6 m, hitung tumpukan
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={markerMode}
+                  onChange={(e) => onToggleMarkerMode(e.target.checked)}
+                  className="h-4 w-4 rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+                />
+              </label>
+
+              {markerMode && (
+                <div className="space-y-2 border-t border-indigo-200/70 pt-2">
+                  <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={markerTubularMode}
+                      onChange={(e) =>
+                        onToggleMarkerTubularMode?.(e.target.checked)
+                      }
+                      className="h-3.5 w-3.5 rounded border-indigo-300 text-indigo-600"
+                    />
+                    <span>Kain Sarung (2 lapis/gelaran + lipatan tepi)</span>
+                  </label>
+
+                  <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={markerAllowSplit2}
+                      onChange={(e) =>
+                        onToggleMarkerAllowSplit2?.(e.target.checked)
+                      }
+                      className="h-3.5 w-3.5 rounded border-indigo-300 text-indigo-600"
+                    />
+                    <span>Otomatis belah 2 di tepi lipatan jika lebih hemat</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={items.length === 0 || isPlanningMarker}
+                    onClick={() => onRunMarkerPlan?.()}
+                    className="w-full rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-indigo-300"
+                  >
+                    {isPlanningMarker
+                      ? markerProgress || "Menghitung Pola Potong..."
+                      : "Hitung Pola Potong & Tumpukan (5–6 m)"}
+                  </button>
+
+                  {markerPlan && markerPlan.batches.length > 0 && (
+                    <div className="space-y-1.5 rounded-md border border-indigo-200 bg-white p-2 text-[11px]">
+                      <div className="flex items-center justify-between font-semibold text-slate-800">
+                        <span>
+                          Total: {markerPlan.totalStacks}{" "}
+                          {markerPlan.tubularMode
+                            ? `gelaran (${markerPlan.totalFabricLayers ?? markerPlan.totalStacks * 2} lapis)`
+                            : "tumpuk"}
+                        </span>
+                        <span className="text-indigo-700">
+                          {(markerPlan.totalFabricCm / 100).toFixed(2)} m kain
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        Target order: {markerPlan.baseSummaryText}
+                      </div>
+                      {markerPlan.batches.some((b) => b.splitItems.length > 0) && (
+                        <div className="text-[10px] font-medium text-emerald-700">
+                          Lipatan tepi: {markerPlan.batches[0].splitItems.join(", ")}
+                        </div>
+                      )}
+                      <div className="space-y-1 pt-1">
+                        {markerPlan.batches.map((b, idx) => {
+                          const selected = idx === markerBatchIndex;
+                          return (
+                            <button
+                              key={b.batchIndex}
+                              type="button"
+                              onClick={() => onSelectMarkerBatch?.(idx)}
+                              className={`w-full rounded border px-2 py-1.5 text-left transition ${
+                                selected
+                                  ? "border-indigo-600 bg-indigo-50 text-indigo-950"
+                                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between font-semibold">
+                                <span>
+                                  Batch {idx + 1}: {b.stacks}{" "}
+                                  {markerPlan.tubularMode
+                                    ? `gelaran (${b.fabricLayers ?? b.stacks * 2} lapis)`
+                                    : "tumpuk"}
+                                </span>
+                                <span>
+                                  {b.lengthCm.toFixed(1)} cm (
+                                  {(b.lengthCm / 100).toFixed(2)} m)
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-slate-600">
+                                Isi 1 gelaran: {b.summaryText}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Optional: Defect-Aware Nesting (Area Cacat / Kain Bolong) */}
           <div className="border-t border-slate-100 pt-2.5">

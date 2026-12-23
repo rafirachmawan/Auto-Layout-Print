@@ -86,6 +86,8 @@ export interface CdrSourceRef {
   shapeStaticId: number;
   /** Optional sub-shape StaticID (e.g. tracking QR code) to delete on final CDR export */
   removeSubStaticId?: number;
+  /** Optional half-split clip for Pola Potong mode */
+  clipHalf?: "left" | "right";
 }
 
 export interface DesignItem {
@@ -141,6 +143,8 @@ export interface DefectObstacle {
   paddingCm: number;
 }
 
+export type SparrowRotationMode = "free" | "upright" | "locked";
+
 export interface GangSheetConfig {
   rollPreset: RollPreset;
   rollWidthCm: number;
@@ -150,6 +154,7 @@ export interface GangSheetConfig {
   gapCm: number;
   packingMode: PackingMode;
   allowRotation: boolean;
+  sparrowRotationMode?: SparrowRotationMode;
   showCutMarks: boolean;
   mirrorExport: boolean;
   pricePerMeter: number;
@@ -205,4 +210,34 @@ export interface PackingResult {
   efficiencyPercent: number;
   estimatedPrice: number;
   computeTimeMs: number;
+}
+
+export interface MarkerBatch {
+  batchIndex: number;
+  /** Jumlah gelaran (kain sarung: 1 gelaran = 2 lapis kain) */
+  stacks: number;
+  /** Jumlah lapis kain fisik (stacks * 2 jika kain sarung, else stacks) */
+  fabricLayers?: number;
+  /** Jumlah set rasio dasar per 1 lapis marker */
+  setsPerLayer: number;
+  /** Panjang 1 lapis marker (cm), target 500-600 cm */
+  lengthCm: number;
+  /** Total kain batch ini = lengthCm * stacks */
+  totalFabricCm: number;
+  /** Ringkasan isi per lapis */
+  summaryText: string;
+  /** Daftar nama item yang dibelah 2 (jika ada) */
+  splitItems: string[];
+  /** Hasil layout untuk preview & export batch ini */
+  result: PackingResult;
+}
+
+export interface MarkerPlan {
+  batches: MarkerBatch[];
+  totalStacks: number;
+  totalFabricLayers?: number;
+  tubularMode?: boolean;
+  totalFabricCm: number;
+  baseSummaryText: string;
+  splitSourceIds: string[];
 }

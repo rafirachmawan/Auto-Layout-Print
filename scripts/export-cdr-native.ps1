@@ -98,6 +98,7 @@ public class CdrPlacementItem {
     public int PageIndex;
     public int ShapeStaticId;
     public int RemoveSubStaticId;
+    public string ClipHalf;
     public string FallbackPngPath;
 }
 
@@ -443,7 +444,8 @@ public static class CorelNativeCdrExporter {
                             unrotShapeW = masterShapes[masterKey].SizeWidth;
                             unrotShapeH = masterShapes[masterKey].SizeHeight;
                             // Cache pre-rotated/pre-flipped master per (shape, angle) ONLY when used > 1 time!
-                            string rotKey = masterKey + "|" + Math.Round(item.RotationDeg, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + (mirrorExport ? "M" : "N");
+                            string clipTag = string.IsNullOrEmpty(item.ClipHalf) ? "" : ("|" + item.ClipHalf);
+                            string rotKey = masterKey + clipTag + "|" + Math.Round(item.RotationDeg, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + (mirrorExport ? "M" : "N");
                             if (!item.AllowResize && rotatedMasters.ContainsKey(rotKey)) {
                                 placedShape = rotatedMasters[rotKey].Duplicate(0, 0);
                                 double[] cachedOff;
@@ -455,6 +457,29 @@ public static class CorelNativeCdrExporter {
                                 alreadyTransformed = true;
                             } else {
                                 placedShape = masterShapes[masterKey].Duplicate(0, 0);
+                                // Belah 2 vertikal (kiri / kanan) untuk Mode Pola Potong jika dipilih
+                                if (string.Equals(item.ClipHalf, "left", StringComparison.OrdinalIgnoreCase) ||
+                                    string.Equals(item.ClipHalf, "right", StringComparison.OrdinalIgnoreCase)) {
+                                    try {
+                                        double sx = placedShape.LeftX;
+                                        double sy = placedShape.TopY;
+                                        double sw = placedShape.SizeWidth;
+                                        double sh = placedShape.SizeHeight;
+                                        if (sw > 0.2 && sh > 0.2) {
+                                            double halfW = sw * 0.5;
+                                            double rx = string.Equals(item.ClipHalf, "left", StringComparison.OrdinalIgnoreCase)
+                                                ? sx
+                                                : (sx + halfW);
+                                            Shape clipRect = outDoc.ActiveLayer.CreateRectangle(rx, sy, rx + halfW, sy - sh);
+                                            clipRect.Fill.ApplyNoFill();
+                                            clipRect.Outline.SetNoOutline();
+                                            placedShape.AddToPowerClip(clipRect, cdrTriState.cdrFalse);
+                                            placedShape = clipRect;
+                                            unrotShapeW = halfW;
+                                            unrotShapeH = sh;
+                                        }
+                                    } catch { }
+                                }
                                 // Scale uniformly BEFORE rotating so diagonal bounding boxes don't distort target size
                                 if (item.AllowResize && item.WCm > 0.01 && item.HCm > 0.01) {
                                     double targetUnrotW = item.OrigWCm > 0.01 ? item.OrigWCm : item.WCm;
