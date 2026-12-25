@@ -97,13 +97,35 @@ function buildRaster(item: DesignItem, rot: 0 | 180, gapCm: number): Raster {
 
   if (!mask || mask.width <= 0 || mask.height <= 0) {
     raw.fill(1);
+  } else if (gapCm <= 0.01) {
+    // Mode shared cut line (1 garis potong bersama, mepet 0 mm tanpa tumpang tindih):
+    // Gunakan center-sampling presisi agar tidak menambah celah tak terlihat +0.5 cm di setiap batas!
+    for (let cy = 0; cy < hCells; cy++) {
+      const my = Math.min(
+        mask.height - 1,
+        Math.floor(((cy + 0.5) / hCells) * mask.height),
+      );
+      const sy = is180 ? mask.height - 1 - my : my;
+      const rowOff = sy * mask.width;
+      for (let cx = 0; cx < wCells; cx++) {
+        const mx = Math.min(
+          mask.width - 1,
+          Math.floor(((cx + 0.5) / wCells) * mask.width),
+        );
+        const sx = is180 ? mask.width - 1 - mx : mx;
+        if (mask.data[rowOff + sx] === 1) raw[cy * wCells + cx] = 1;
+      }
+    }
   } else {
     for (let cy = 0; cy < hCells; cy++) {
       const y0 = Math.floor((cy / hCells) * mask.height);
       const y1 = Math.max(y0 + 1, Math.ceil(((cy + 1) / hCells) * mask.height));
       for (let cx = 0; cx < wCells; cx++) {
         const x0 = Math.floor((cx / wCells) * mask.width);
-        const x1 = Math.max(x0 + 1, Math.ceil(((cx + 1) / wCells) * mask.width));
+        const x1 = Math.max(
+          x0 + 1,
+          Math.ceil(((cx + 1) / wCells) * mask.width),
+        );
         let hit = false;
         for (let my = y0; my < y1 && !hit; my++) {
           const sy = is180 ? mask.height - 1 - my : my;
@@ -122,7 +144,7 @@ function buildRaster(item: DesignItem, rot: 0 | 180, gapCm: number): Raster {
   }
 
   const padCells =
-    gapCm > 0.01 ? Math.max(1, Math.ceil((gapCm * 0.5) * GRID_CELLS_PER_CM)) : 0;
+    gapCm > 0.01 ? Math.max(1, Math.ceil(gapCm * 0.5 * GRID_CELLS_PER_CM)) : 0;
   if (padCells <= 0) {
     return { wCells, hCells, cells: raw };
   }
@@ -161,10 +183,11 @@ function scoreRow(
 ): number {
   const fill = Math.min(1, usedWidthCm / Math.max(1, printableW));
   const hUniform = maxH > 0 ? minH / maxH : 1;
+  // Prioritas #1: maksimalkan pengisian ke kanan (mendekati lebar kain penuh 108 cm)
   return (
-    fill * 1.15 +
-    hUniform * 0.28 +
-    (sameCategory ? 0.1 : 0) +
+    fill * 1.45 +
+    hUniform * 0.25 +
+    (sameCategory ? 0.08 : 0) +
     (isFold ? foldBonus : 0)
   );
 }
@@ -249,7 +272,15 @@ function pickBestRowAction(
         },
       ],
       consume: new Map<string, number>([[a.id, maxK]]),
-      score: scoreRow(usedW, printableW, a.targetCm.h, a.targetCm.h, true, false, 0),
+      score: scoreRow(
+        usedW,
+        printableW,
+        a.targetCm.h,
+        a.targetCm.h,
+        true,
+        false,
+        0,
+      ),
     });
   }
 
@@ -268,7 +299,9 @@ function pickBestRowAction(
 
       const maxKA = Math.min(
         qA,
-        Math.floor((printableW + gap + eps) / Math.max(0.5, a.targetCm.w + gap)),
+        Math.floor(
+          (printableW + gap + eps) / Math.max(0.5, a.targetCm.w + gap),
+        ),
       );
       for (let ka = 1; ka <= maxKA; ka++) {
         const remW = printableW - ka * a.targetCm.w - ka * gap;
@@ -328,11 +361,12 @@ function pickBestRowAction(
 
         const maxKM = Math.min(
           qM,
-          Math.floor((corridorW + gap + eps) / Math.max(0.5, mItem.targetCm.w + gap)),
+          Math.floor(
+            (corridorW + gap + eps) / Math.max(0.5, mItem.targetCm.w + gap),
+          ),
         );
         if (maxKM < 1) continue;
-        const usedW =
-          2 * hw + maxKM * mItem.targetCm.w + (maxKM + 1) * gap;
+        const usedW = 2 * hw + maxKM * mItem.targetCm.w + (maxKM + 1) * gap;
         if (usedW > printableW + eps) continue;
 
         const catM = classifyPart(mItem);
@@ -384,7 +418,9 @@ function pickBestRowAction(
           (rem.get(mItem.id) ?? 0) - (mItem.id === fItem.id ? 1 : 0);
         const maxPerRow = Math.min(
           Math.floor(qMAfterF / 2),
-          Math.floor((corridorW + gap + eps) / Math.max(0.5, mItem.targetCm.w + gap)),
+          Math.floor(
+            (corridorW + gap + eps) / Math.max(0.5, mItem.targetCm.w + gap),
+          ),
         );
         if (maxPerRow < 1) continue;
         const minH = Math.min(fItem.targetCm.h, mItem.targetCm.h);
@@ -414,7 +450,9 @@ function pickBestRowAction(
               groupKey: gk,
             },
             {
-              singleFold: { pair, side: "right", isSecondOfPair: true },
+              // Baris pasangan menaruh lipatan di tepi KIRI agar puncak lengkungan lengan geser setengah lebar
+              // dan masuk persis ke lembah antara 2 lengan baris atasnya ("adu lengan")!
+              singleFold: { pair, side: "left", isSecondOfPair: true },
               middle: mid,
               usedWidthCm: usedW,
               maxHeightCm: maxH,
@@ -474,7 +512,7 @@ function pickBestRowAction(
                 groupKey: gk,
               },
               {
-                singleFold: { pair, side: "right", isSecondOfPair: true },
+                singleFold: { pair, side: "left", isSecondOfPair: true },
                 middle: mid,
                 usedWidthCm: usedW,
                 maxHeightCm: maxH,
@@ -541,7 +579,9 @@ function pickBestRowAction(
           for (let c = 0; c < availS; c++) {
             if (flankPairs.length >= maxFlankCount) break;
             const nextH =
-              flankPairs.length === 0 ? s.targetCm.h : stackH + gap + s.targetCm.h;
+              flankPairs.length === 0
+                ? s.targetCm.h
+                : stackH + gap + s.targetCm.h;
             if (nextH <= maxAllowedH) {
               flankPairs.push(pair);
               addConsume(flankConsume, s.id, 1);
@@ -599,7 +639,9 @@ function pickBestRowAction(
             s.targetCm.w <= remW + eps &&
             s.targetCm.h <= body.targetCm.h * 0.65,
         )
-        .sort((a, b) => b.targetCm.w - a.targetCm.w || b.targetCm.h - a.targetCm.h);
+        .sort(
+          (a, b) => b.targetCm.w - a.targetCm.w || b.targetCm.h - a.targetCm.h,
+        );
 
       if (fittingShort.length === 0) continue;
 
@@ -617,7 +659,9 @@ function pickBestRowAction(
         for (let c = 0; c < availS; c++) {
           if (stackItems.length >= maxStackCount) break;
           const nextH =
-            stackItems.length === 0 ? s.targetCm.h : stackH + gap + s.targetCm.h;
+            stackItems.length === 0
+              ? s.targetCm.h
+              : stackH + gap + s.targetCm.h;
           if (nextH <= maxAllowedH) {
             stackItems.push(s);
             addConsume(stackConsume, s.id, 1);
@@ -831,8 +875,12 @@ function buildRowInstanceSpecs(
     const bodyX = stackOnRight ? leftEdgeX : rightEdgeX - body.targetCm.w;
     specs.push({ item: body, xCm: bodyX, localYCm: 0, rot, tag: "whole" });
 
-    const colLeft = stackOnRight ? leftEdgeX + body.targetCm.w + gap : leftEdgeX;
-    const colRight = stackOnRight ? rightEdgeX : rightEdgeX - body.targetCm.w - gap;
+    const colLeft = stackOnRight
+      ? leftEdgeX + body.targetCm.w + gap
+      : leftEdgeX;
+    const colRight = stackOnRight
+      ? rightEdgeX
+      : rightEdgeX - body.targetCm.w - gap;
     const colW = Math.max(0, colRight - colLeft);
 
     let curY = 0;
@@ -840,7 +888,13 @@ function buildRowInstanceSpecs(
       const sItem = row.sideStack.items[i];
       const sX = colLeft + Math.max(0, (colW - sItem.targetCm.w) * 0.5);
       const sRot: 0 | 180 = i % 2 === 1 ? (rot === 0 ? 180 : 0) : rot;
-      specs.push({ item: sItem, xCm: sX, localYCm: curY, rot: sRot, tag: "whole" });
+      specs.push({
+        item: sItem,
+        xCm: sX,
+        localYCm: curY,
+        rot: sRot,
+        tag: "whole",
+      });
       curY += sItem.targetCm.h + gap;
     }
     return specs;
@@ -899,8 +953,11 @@ function buildRowInstanceSpecs(
   const totalMidW =
     row.middle.reduce((s, it) => s + it.targetCm.w, 0) +
     Math.max(0, row.middle.length - 1) * gap;
-  const corW = Math.max(0, corRight - corLeft);
-  const startX = corLeft + Math.max(0, (corW - totalMidW) * 0.5);
+  // Rapatkan potongan tengah langsung menempel ke batas kiri koridor (corLeft) agar membentuk
+  // 1 garis potong bersama (tidak terpecah jadi 2 celah kosong di kiri dan kanan)!
+  const startX = corLeft;
+  void totalMidW;
+  void corRight;
 
   let curX = startX;
   for (const m of row.middle) {
@@ -919,6 +976,8 @@ function buildRowInstanceSpecs(
 function stackRowsTrueShape(
   rows: RowBlueprint[],
   config: GangSheetConfig,
+  firstRowRot?: 0 | 180,
+  tieBreakRot: 0 | 180 = 180,
 ): { result: PackingResult; usedFoldIds: Set<string> } {
   const t0 = performance.now();
   const sideM = config.sideMarginCm;
@@ -928,8 +987,7 @@ function stackRowsTrueShape(
   const rightEdgeX = config.rollWidthCm - sideM;
   const printableW = rightEdgeX - leftEdgeX;
 
-  const estTotalH =
-    rows.reduce((s, r) => s + r.maxHeightCm + gap, 0) + 30;
+  const estTotalH = rows.reduce((s, r) => s + r.maxHeightCm + gap, 0) + 30;
   const gridW = Math.max(1, Math.ceil(printableW * GRID_CELLS_PER_CM) + 2);
   const gridH = Math.max(1, Math.ceil(estTotalH * GRID_CELLS_PER_CM) + 8);
   const grid = new Uint16Array(gridW * gridH);
@@ -970,7 +1028,8 @@ function stackRowsTrueShape(
       for (let cx = 0; cx < r.wCells; cx++) {
         if (r.cells[rowR + cx] === 1) {
           const tx = xStart + cx;
-          if (tx < gridW) grid[rowG + tx] = Math.max(0, grid[rowG + tx] + delta);
+          if (tx < gridW)
+            grid[rowG + tx] = Math.max(0, grid[rowG + tx] + delta);
         }
       }
     }
@@ -991,8 +1050,11 @@ function stackRowsTrueShape(
 
   for (let ri = 0; ri < rows.length; ri++) {
     const row = rows[ri];
+    const altTie: 0 | 180 = tieBreakRot === 180 ? 0 : 180;
     const preferredRots: Array<0 | 180> =
-      ri === 0 && row.category === "body" ? [180, 0] : [0, 180];
+      ri === 0 && firstRowRot !== undefined
+        ? [firstRowRot]
+        : [tieBreakRot, altTie];
 
     let bestChoice: {
       specs: RowInstanceSpec[];
@@ -1003,13 +1065,7 @@ function stackRowsTrueShape(
     } | null = null;
 
     for (const rot of preferredRots) {
-      const specs = buildRowInstanceSpecs(
-        row,
-        rot,
-        leftEdgeX,
-        rightEdgeX,
-        gap,
-      );
+      const specs = buildRowInstanceSpecs(row, rot, leftEdgeX, rightEdgeX, gap);
       const rasters = specs.map((sp) => getRaster(sp.item, sp.rot));
       const gxs = specs.map((sp) =>
         Math.max(0, Math.round((sp.xCm - sideM) * GRID_CELLS_PER_CM)),
@@ -1087,7 +1143,10 @@ function stackRowsTrueShape(
           if (isLeft) {
             leftPrevBottom = Math.max(leftPrevBottom, sGy + rasters[k].hCells);
           } else {
-            rightPrevBottom = Math.max(rightPrevBottom, sGy + rasters[k].hCells);
+            rightPrevBottom = Math.max(
+              rightPrevBottom,
+              sGy + rasters[k].hCells,
+            );
           }
         }
       } else {
@@ -1172,7 +1231,11 @@ function stackRowsTrueShape(
   for (let pass = 0; pass < 2; pass++) {
     const order = placedMeta
       .map((_, idx) => idx)
-      .sort((a, b) => placedMeta[a].gy - placedMeta[b].gy || placedMeta[a].gx - placedMeta[b].gx);
+      .sort(
+        (a, b) =>
+          placedMeta[a].gy - placedMeta[b].gy ||
+          placedMeta[a].gx - placedMeta[b].gx,
+      );
 
     for (const idx of order) {
       const m = placedMeta[idx];
@@ -1192,33 +1255,17 @@ function stackRowsTrueShape(
       let bestGx = m.gx;
       bestGy = trySlideUp(m.raster, m.gx, m.gy);
 
-      // Untuk potongan utuh (bukan lipatan tepi), uji rotasi 0° <-> 180° DAN geser X tipis (±1..4 cm)
-      // bila benar-benar menurunkan posisi Y lebih dalam ke lekuk bahu/leher!
+      // Untuk potongan utuh (bukan lipatan tepi), uji rotasi 0° <-> 180° di posisi X yang sama
+      // agar potongan tetap menempel 1 garis potong bersama dengan sebelahnya (tidak membuat celah baru)
       if (m.tag === "whole") {
         const altRot: 0 | 180 = m.rot === 0 ? 180 : 0;
         const altRaster = getRaster(m.item, altRot);
-        const maxGx = Math.max(0, gridW - m.raster.wCells);
-        const xProbes = [m.gx];
-        for (const dx of [-16, -12, -8, -4, 4, 8, 12, 16]) {
-          const nx = m.gx + dx;
-          if (nx >= 0 && nx <= maxGx) xProbes.push(nx);
-        }
-
-        for (const candGx of xProbes) {
-          for (const [candRot, candR] of [
-            [m.rot, m.raster],
-            [altRot, altRaster],
-          ] as Array<[0 | 180, Raster]>) {
-            if (candGx === m.gx && candRot === m.rot) continue;
-            if (!fitsPiece(candR, candGx, m.gy)) continue;
-            const candGy = trySlideUp(candR, candGx, m.gy);
-            const threshold = candGx === m.gx ? 1 : 3;
-            if (candGy < bestGy - threshold) {
-              bestGx = candGx;
-              bestGy = candGy;
-              bestRot = candRot;
-              bestRaster = candR;
-            }
+        if (fitsPiece(altRaster, m.gx, m.gy)) {
+          const altGy = trySlideUp(altRaster, m.gx, m.gy);
+          if (altGy < bestGy - 1) {
+            bestGy = altGy;
+            bestRot = altRot;
+            bestRaster = altRaster;
           }
         }
       }
@@ -1227,8 +1274,12 @@ function stackRowsTrueShape(
       m.gy = bestGy;
       m.rot = bestRot;
       m.raster = bestRaster;
-      placedItems[idx].xCm = Number((sideM + bestGx / GRID_CELLS_PER_CM).toFixed(3));
-      placedItems[idx].yCm = Number((topM + bestGy / GRID_CELLS_PER_CM).toFixed(3));
+      placedItems[idx].xCm = Number(
+        (sideM + bestGx / GRID_CELLS_PER_CM).toFixed(3),
+      );
+      placedItems[idx].yCm = Number(
+        (topM + bestGy / GRID_CELLS_PER_CM).toFixed(3),
+      );
       placedItems[idx].rotationDeg = bestRot;
       stampPiece(m.raster, m.gx, m.gy, 1);
     }
@@ -1247,7 +1298,9 @@ function stackRowsTrueShape(
   const totalFilmArea = config.rollWidthCm * totalLengthCm;
   const efficiencyPercent =
     totalFilmArea > 0
-      ? Number(Math.min(100, (totalArtworkArea / totalFilmArea) * 100).toFixed(1))
+      ? Number(
+          Math.min(100, (totalArtworkArea / totalFilmArea) * 100).toFixed(1),
+        )
       : 0;
 
   return {
@@ -1255,7 +1308,13 @@ function stackRowsTrueShape(
       placedItems,
       sheets:
         totalLengthCm > 0
-          ? [{ sheetIndex: 0, lengthCm: totalLengthCm, itemsCount: placedItems.length }]
+          ? [
+              {
+                sheetIndex: 0,
+                lengthCm: totalLengthCm,
+                itemsCount: placedItems.length,
+              },
+            ]
           : [],
       unplacedItemIds: [],
       totalItemsPlaced: placedItems.length,
@@ -1302,7 +1361,10 @@ export function packTubularRowBlocks(
     };
   }
 
-  const buildRows = (opts: BuildOptions, sleevesFirstPool = false): RowBlueprint[] => {
+  const buildRows = (
+    opts: BuildOptions,
+    sleevesFirstPool = false,
+  ): RowBlueprint[] => {
     const rem = new Map<string, number>();
     for (const it of activeItems) {
       rem.set(it.id, qtyById.get(it.id) ?? 0);
@@ -1378,7 +1440,14 @@ export function packTubularRowBlocks(
     });
     candidates.push(s1);
     candidates.push(
-      applyAlternatingBodyFoldShift(s1, foldPairs, printableW, gap, true, false),
+      applyAlternatingBodyFoldShift(
+        s1,
+        foldPairs,
+        printableW,
+        gap,
+        true,
+        false,
+      ),
     );
 
     // Strategi 2: Blok Lengan murni dulu (belah tepi 1 sisi/2 sisi) + Blok Badan alternating shift (persis gaya TES1122.cdr*)
@@ -1392,7 +1461,14 @@ export function packTubularRowBlocks(
       true,
     );
     candidates.push(
-      applyAlternatingBodyFoldShift(s2, foldPairs, printableW, gap, true, false),
+      applyAlternatingBodyFoldShift(
+        s2,
+        foldPairs,
+        printableW,
+        gap,
+        true,
+        false,
+      ),
     );
 
     // Strategi 3: Campuran bebas (sideStack + flankFoldStack + belah tepi 1 & 2 sisi) + alternating body shift
@@ -1403,7 +1479,14 @@ export function packTubularRowBlocks(
       allowFlankFoldStack: true,
     });
     candidates.push(
-      applyAlternatingBodyFoldShift(s3, foldPairs, printableW, gap, true, false),
+      applyAlternatingBodyFoldShift(
+        s3,
+        foldPairs,
+        printableW,
+        gap,
+        true,
+        false,
+      ),
     );
 
     // Strategi 4: Semua badan 2-pola digeser ke tepi (maksimalkan interlock bahu)
@@ -1453,14 +1536,20 @@ export function packTubularRowBlocks(
     );
   }
 
-  let bestPack: { result: PackingResult; usedFoldIds: Set<string> } | null = null;
+  let bestPack: { result: PackingResult; usedFoldIds: Set<string> } | null =
+    null;
   for (const candRows of candidates) {
-    const packed = stackRowsTrueShape(candRows, config);
-    if (
-      !bestPack ||
-      packed.result.totalLengthCm < bestPack.result.totalLengthCm - 0.05
-    ) {
-      bestPack = packed;
+    // Uji kedua kombinasi (baris pertama 180°/0° x tie-break 180°/0°), ambil yang PALING PENDEK!
+    for (const startRot of [180, 0] as const) {
+      for (const tieRot of [180, 0] as const) {
+        const packed = stackRowsTrueShape(candRows, config, startRot, tieRot);
+        if (
+          !bestPack ||
+          packed.result.totalLengthCm < bestPack.result.totalLengthCm - 0.05
+        ) {
+          bestPack = packed;
+        }
+      }
     }
   }
 
