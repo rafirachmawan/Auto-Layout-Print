@@ -366,6 +366,7 @@ export async function POST(request: NextRequest) {
             token: cdrToken,
             pageIndex: f.pageIndex ?? 1,
             shapeStaticId: f.shapeStaticId ?? 0,
+            resetMasterRotation: true,
           },
           groups: f.groups ?? [],
         };

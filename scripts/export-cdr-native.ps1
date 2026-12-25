@@ -99,6 +99,7 @@ public class CdrPlacementItem {
     public int ShapeStaticId;
     public int RemoveSubStaticId;
     public string ClipHalf;
+    public bool ResetMasterRotation;
     public string FallbackPngPath;
 }
 
@@ -413,7 +414,9 @@ public static class CorelNativeCdrExporter {
             Dictionary<string, int> rotKeyCounts = new Dictionary<string, int>();
             foreach (CdrPlacementItem it in placements) {
                 if (!it.AllowResize && !string.IsNullOrEmpty(it.CdrPath)) {
-                    string rk = it.CdrPath + "|" + it.PageIndex + "|" + it.ShapeStaticId + "|" + Math.Round(it.RotationDeg, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + (mirrorExport ? "M" : "N");
+                    string cTag = string.IsNullOrEmpty(it.ClipHalf) ? "" : ("|" + it.ClipHalf);
+                    string rTag = it.ResetMasterRotation ? "|R" : "";
+                    string rk = it.CdrPath + "|" + it.PageIndex + "|" + it.ShapeStaticId + cTag + rTag + "|" + Math.Round(it.RotationDeg, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + (mirrorExport ? "M" : "N");
                     int c;
                     rotKeyCounts.TryGetValue(rk, out c);
                     rotKeyCounts[rk] = c + 1;
@@ -445,7 +448,8 @@ public static class CorelNativeCdrExporter {
                             unrotShapeH = masterShapes[masterKey].SizeHeight;
                             // Cache pre-rotated/pre-flipped master per (shape, angle) ONLY when used > 1 time!
                             string clipTag = string.IsNullOrEmpty(item.ClipHalf) ? "" : ("|" + item.ClipHalf);
-                            string rotKey = masterKey + clipTag + "|" + Math.Round(item.RotationDeg, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + (mirrorExport ? "M" : "N");
+                            string resetTag = item.ResetMasterRotation ? "|R" : "";
+                            string rotKey = masterKey + clipTag + resetTag + "|" + Math.Round(item.RotationDeg, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + (mirrorExport ? "M" : "N");
                             if (!item.AllowResize && rotatedMasters.ContainsKey(rotKey)) {
                                 placedShape = rotatedMasters[rotKey].Duplicate(0, 0);
                                 double[] cachedOff;
@@ -457,32 +461,25 @@ public static class CorelNativeCdrExporter {
                                 alreadyTransformed = true;
                             } else {
                                 placedShape = masterShapes[masterKey].Duplicate(0, 0);
-                                // Belah 2 vertikal (kiri / kanan) untuk Mode Pola Potong jika dipilih
-                                if (string.Equals(item.ClipHalf, "left", StringComparison.OrdinalIgnoreCase) ||
-                                    string.Equals(item.ClipHalf, "right", StringComparison.OrdinalIgnoreCase)) {
+                                if (item.ResetMasterRotation) {
                                     try {
-                                        double sx = placedShape.LeftX;
-                                        double sy = placedShape.TopY;
-                                        double sw = placedShape.SizeWidth;
-                                        double sh = placedShape.SizeHeight;
-                                        if (sw > 0.2 && sh > 0.2) {
-                                            double halfW = sw * 0.5;
-                                            double rx = string.Equals(item.ClipHalf, "left", StringComparison.OrdinalIgnoreCase)
-                                                ? sx
-                                                : (sx + halfW);
-                                            Shape clipRect = outDoc.ActiveLayer.CreateRectangle(rx, sy, rx + halfW, sy - sh);
-                                            clipRect.Fill.ApplyNoFill();
-                                            clipRect.Outline.SetNoOutline();
-                                            placedShape.AddToPowerClip(clipRect, cdrTriState.cdrFalse);
-                                            placedShape = clipRect;
-                                            unrotShapeW = halfW;
-                                            unrotShapeH = sh;
+                                        double origAngle = placedShape.RotationAngle;
+                                        if (Math.Abs(origAngle) > 0.05 && Math.Abs(origAngle - 360.0) > 0.05) {
+                                            placedShape.RotationAngle = 0;
+                                            unrotShapeW = placedShape.SizeWidth;
+                                            unrotShapeH = placedShape.SizeHeight;
                                         }
                                     } catch { }
                                 }
+                                bool isClipLeft = string.Equals(item.ClipHalf, "left", StringComparison.OrdinalIgnoreCase);
+                                bool isClipRight = string.Equals(item.ClipHalf, "right", StringComparison.OrdinalIgnoreCase);
+                                bool hasClip = isClipLeft || isClipRight;
+
                                 // Scale uniformly BEFORE rotating so diagonal bounding boxes don't distort target size
                                 if (item.AllowResize && item.WCm > 0.01 && item.HCm > 0.01) {
-                                    double targetUnrotW = item.OrigWCm > 0.01 ? item.OrigWCm : item.WCm;
+                                    double targetUnrotW = hasClip
+                                        ? (item.WCm * 2.0)
+                                        : (item.OrigWCm > 0.01 ? item.OrigWCm : item.WCm);
                                     double curW = placedShape.SizeWidth;
                                     double curH = placedShape.SizeHeight;
                                     if (curW > 0.01 && curH > 0.01 && Math.Abs(curW - targetUnrotW) > 0.15) {
@@ -508,6 +505,35 @@ public static class CorelNativeCdrExporter {
                                     placedShape.Flip(cdrFlipAxes.cdrFlipHorizontal);
                                     pivotX = 2.0 * curCX - preRotCX;
                                 }
+
+                                // Belah 2 vertikal (kiri / kanan) SETELAH rotasi & mirror agar 100% akurat
+                                // tanpa bergantung pada setting "Lock Contents to PowerClip" di CorelDRAW!
+                                if (hasClip) {
+                                    try {
+                                        double sx = placedShape.LeftX;
+                                        double sy = placedShape.TopY;
+                                        double sw = placedShape.SizeWidth;
+                                        double sh = placedShape.SizeHeight;
+                                        if (sw > 0.2 && sh > 0.2) {
+                                            double halfW = sw * 0.5;
+                                            bool rotIs180 = Math.Abs((((item.RotationDeg % 360.0) + 360.0) % 360.0) - 180.0) < 1.0;
+                                            bool keepLeft = isClipLeft;
+                                            if (rotIs180) keepLeft = !keepLeft;
+                                            if (mirrorExport) keepLeft = !keepLeft;
+                                            double rx = keepLeft ? sx : (sx + halfW);
+                                            Shape clipRect = outDoc.ActiveLayer.CreateRectangle(rx, sy, rx + halfW, sy - sh);
+                                            clipRect.Fill.ApplyNoFill();
+                                            clipRect.Outline.SetNoOutline();
+                                            placedShape.AddToPowerClip(clipRect, cdrTriState.cdrFalse);
+                                            placedShape = clipRect;
+                                            unrotShapeW = halfW;
+                                            unrotShapeH = sh;
+                                            pivotX = placedShape.CenterX;
+                                            pivotY = placedShape.CenterY;
+                                        }
+                                    } catch { }
+                                }
+
                                 pivotToLeft = placedShape.LeftX - pivotX;
                                 pivotToTop = placedShape.TopY - pivotY;
                                 hasPivotOffset = true;
@@ -1042,6 +1068,8 @@ try {
         $obj.PageIndex = if ($p.pageIndex) { [int]$p.pageIndex } else { 1 }
         $obj.ShapeStaticId = if ($p.shapeStaticId) { [int]$p.shapeStaticId } else { 0 }
         $obj.RemoveSubStaticId = if ($p.removeSubStaticId) { [int]$p.removeSubStaticId } else { 0 }
+        $obj.ClipHalf = if ($p.clipHalf) { [string]$p.clipHalf } else { "" }
+        $obj.ResetMasterRotation = [bool]$p.resetMasterRotation
         $obj.FallbackPngPath = if ($p.fallbackPngPath) { [string]$p.fallbackPngPath } else { "" }
         $placementObjs.Add($obj)
     }

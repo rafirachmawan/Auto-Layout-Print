@@ -14,12 +14,14 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { computePaddedDefectRect } from '@/lib/defects';
+import type { MarkerPreviewSummary } from '@/lib/exporters';
 import { DesignItem, GangSheetConfig, PackingResult } from '@/types/gangsheet';
 
 interface PreviewCanvasPanelProps {
   items: DesignItem[];
   config: GangSheetConfig;
   result: PackingResult;
+  markerSummary?: MarkerPreviewSummary | null;
   isLoading?: boolean;
   loadingText?: string | null;
   isExportingPdf: boolean;
@@ -39,6 +41,7 @@ export function PreviewCanvasPanel({
   items,
   config,
   result,
+  markerSummary = null,
   isLoading = false,
   loadingText = null,
   isExportingPdf,
@@ -591,6 +594,54 @@ export function PreviewCanvasPanel({
               {result.efficiencyPercent.toFixed(1)}%
             </p>
           </div>
+
+          {markerSummary && (
+            <>
+              <div className="h-7 w-px bg-slate-200" />
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-indigo-400">
+                  Tumpukan
+                </p>
+                <p className="text-sm font-bold text-indigo-900">
+                  {markerSummary.tubularMode
+                    ? `${markerSummary.stacks} gelaran`
+                    : `${markerSummary.stacks} lapis`}
+                  {markerSummary.tubularMode && (
+                    <span className="ml-1 text-xs font-normal text-indigo-600">
+                      ({markerSummary.fabricLayers} lapis)
+                    </span>
+                  )}
+                </p>
+              </div>
+
+              <div className="h-7 w-px bg-slate-200" />
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-indigo-400">
+                  Total Kain
+                </p>
+                <p
+                  className="text-sm font-bold text-indigo-900"
+                  title="Total panjang kain yang dibutuhkan untuk seluruh gelaran"
+                >
+                  {markerSummary.totalFabricMeter.toFixed(2)} m
+                </p>
+              </div>
+
+              {markerSummary.producedSummary && (
+                <>
+                  <div className="h-7 w-px bg-slate-200" />
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-indigo-400">
+                      Hasil / Lebih
+                    </p>
+                    <p className="text-sm font-bold text-emerald-700">
+                      {markerSummary.producedSummary}
+                    </p>
+                  </div>
+                </>
+              )}
+            </>
+          )}
         </div>
 
         {/* Zoom Controls */}
@@ -669,6 +720,21 @@ export function PreviewCanvasPanel({
           </div>
         </div>
       </div>
+
+      {markerSummary && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-indigo-200/80 bg-indigo-50/70 px-4 py-1.5 text-[11px] text-indigo-950">
+          <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+            {markerSummary.batchLabel}
+          </span>
+          <span>
+            Target: <strong>{markerSummary.targetSummary}</strong>
+          </span>
+          <span className="text-indigo-300">•</span>
+          <span>
+            Isi 1 gelaran: <strong>{markerSummary.batchDetail}</strong>
+          </span>
+        </div>
+      )}
 
       {/* Area Kanvas Utama */}
       <div

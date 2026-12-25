@@ -231,6 +231,7 @@ interface ClientPlacement {
     shapeStaticId: number;
     removeSubStaticId?: number;
     clipHalf?: 'left' | 'right';
+    resetMasterRotation?: boolean;
   };
 }
 
@@ -321,6 +322,7 @@ export async function POST(request: NextRequest) {
         shapeStaticId: p.cdrSource?.shapeStaticId ?? 0,
         removeSubStaticId: p.cdrSource?.removeSubStaticId ?? 0,
         clipHalf: p.cdrSource?.clipHalf ?? '',
+        resetMasterRotation: Boolean(p.cdrSource?.resetMasterRotation),
         fallbackPngPath: fallbackPngPaths.get(p.itemId) ?? '',
       };
     });

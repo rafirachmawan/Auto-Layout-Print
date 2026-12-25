@@ -12,14 +12,14 @@ import {
   popGraphicsState,
   pushGraphicsState,
   rgb,
-} from 'pdf-lib';
-import { DesignItem, GangSheetConfig, PackingResult } from '@/types/gangsheet';
-import { CM_TO_PT, cmToPxAtDpi } from '@/lib/units';
-import { extractNamespacedSvg, parseSvgMetadata } from '@/lib/svgVector';
+} from "pdf-lib";
+import { DesignItem, GangSheetConfig, PackingResult } from "@/types/gangsheet";
+import { CM_TO_PT, cmToPxAtDpi } from "@/lib/units";
+import { extractNamespacedSvg, parseSvgMetadata } from "@/lib/svgVector";
 
 function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
+  const a = document.createElement("a");
   a.href = url;
   a.download = filename;
   document.body.appendChild(a);
@@ -29,7 +29,7 @@ function triggerDownload(blob: Blob, filename: string) {
 }
 
 function triggerDirectDownload(url: string, filename: string) {
-  const a = document.createElement('a');
+  const a = document.createElement("a");
   a.href = url;
   a.download = filename;
   document.body.appendChild(a);
@@ -40,17 +40,23 @@ function triggerDirectDownload(url: string, filename: string) {
 export async function exportPdf1To1(
   items: DesignItem[],
   config: GangSheetConfig,
-  result: PackingResult
+  result: PackingResult,
 ): Promise<void> {
   if (result.placedItems.length === 0 || result.totalLengthCm <= 0) {
-    throw new Error('Tidak ada desain yang tersusun untuk diekspor.');
+    throw new Error("Tidak ada desain yang tersusun untuk diekspor.");
   }
 
   const pageWidthPt = config.rollWidthCm * CM_TO_PT;
   const sheets =
     result.sheets && result.sheets.length > 0
       ? result.sheets
-      : [{ sheetIndex: 0, lengthCm: result.totalLengthCm, itemsCount: result.placedItems.length }];
+      : [
+          {
+            sheetIndex: 0,
+            lengthCm: result.totalLengthCm,
+            itemsCount: result.placedItems.length,
+          },
+        ];
 
   // Embed each unique source PDF page ONCE per sheet (avoiding bloat when a multi-design PDF
   // is cropped into many pieces via Region Picker!) and each unique PNG once.
@@ -67,10 +73,10 @@ export async function exportPdf1To1(
     return `${docId}_${pageIndex}`;
   };
 
-  const safeName = (config.clientName.trim() || 'gangsheet')
-    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+  const safeName = (config.clientName.trim() || "gangsheet")
+    .replace(/[^a-zA-Z0-9_-]+/g, "_")
     .toLowerCase();
-  const mirrorTag = config.mirrorExport ? '_mirror' : '';
+  const mirrorTag = config.mirrorExport ? "_mirror" : "";
 
   for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
     const sheet = sheets[sIdx];
@@ -78,7 +84,7 @@ export async function exportPdf1To1(
     const pageHeightPt = sheet.lengthCm * CM_TO_PT;
     const page = sheetDoc.addPage([pageWidthPt, pageHeightPt]);
     const sheetPlaced = result.placedItems.filter(
-      (p) => (p.sheetIndex ?? 0) === sheet.sheetIndex
+      (p) => (p.sheetIndex ?? 0) === sheet.sheetIndex,
     );
 
     const sheetImages = new Map<string, PDFImage>();
@@ -98,7 +104,7 @@ export async function exportPdf1To1(
       if (item.pdfSource && !isFineRotated) {
         const pageKey = getPdfPageKey(
           item.pdfSource.pdfBytes,
-          item.pdfSource.pageIndex
+          item.pdfSource.pageIndex,
         );
         if (sheetEmbPages.has(pageKey)) continue;
 
@@ -127,7 +133,7 @@ export async function exportPdf1To1(
     if (config.mirrorExport) {
       page.pushOperators(
         pushGraphicsState(),
-        concatTransformationMatrix(-1, 0, 0, 1, pageWidthPt, 0)
+        concatTransformationMatrix(-1, 0, 0, 1, pageWidthPt, 0),
       );
     }
 
@@ -147,7 +153,7 @@ export async function exportPdf1To1(
       if (item.pdfSource && !isFineRotated) {
         const pageKey = getPdfPageKey(
           item.pdfSource.pdfBytes,
-          item.pdfSource.pageIndex
+          item.pdfSource.pageIndex,
         );
         const entry = sheetEmbPages.get(pageKey);
         if (!entry) continue;
@@ -165,7 +171,7 @@ export async function exportPdf1To1(
           lineTo(xPt, topPt),
           closePath(),
           clip(),
-          endPath()
+          endPath(),
         );
 
         if (rot === 90) {
@@ -237,7 +243,13 @@ export async function exportPdf1To1(
                 };
               })()
             : rot === 90
-              ? { x: xPt, y: topPt, width: hPt, height: wPt, rotate: degrees(-90) }
+              ? {
+                  x: xPt,
+                  y: topPt,
+                  width: hPt,
+                  height: wPt,
+                  rotate: degrees(-90),
+                }
               : rot === 180
                 ? {
                     x: xPt + wPt,
@@ -277,11 +289,13 @@ export async function exportPdf1To1(
     }
 
     const pdfBytes = await sheetDoc.save({ useObjectStreams: false });
-    const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
-    const partTag = sheets.length > 1 ? `_part${sIdx + 1}` : '';
+    const blob = new Blob([new Uint8Array(pdfBytes)], {
+      type: "application/pdf",
+    });
+    const partTag = sheets.length > 1 ? `_part${sIdx + 1}` : "";
     triggerDownload(
       blob,
-      `${safeName}${partTag}_${config.rollWidthCm}x${Math.ceil(sheet.lengthCm)}cm_1to1${mirrorTag}.pdf`
+      `${safeName}${partTag}_${config.rollWidthCm}x${Math.ceil(sheet.lengthCm)}cm_1to1${mirrorTag}.pdf`,
     );
     if (sIdx < sheets.length - 1) {
       await new Promise((r) => setTimeout(r, 350));
@@ -294,27 +308,27 @@ export const MAX_CLIENT_PNG_LENGTH_CM = 200;
 export async function exportPng300Dpi(
   items: DesignItem[],
   config: GangSheetConfig,
-  result: PackingResult
+  result: PackingResult,
 ): Promise<void> {
   if (result.placedItems.length === 0 || result.totalLengthCm <= 0) {
-    throw new Error('Tidak ada desain yang tersusun untuk diekspor.');
+    throw new Error("Tidak ada desain yang tersusun untuk diekspor.");
   }
 
   if (result.totalLengthCm > MAX_CLIENT_PNG_LENGTH_CM) {
     throw new Error(
-      `Panjang film (${result.totalLengthCm} cm) melebihi batas render PNG browser (${MAX_CLIENT_PNG_LENGTH_CM} cm). Gunakan Download PDF 1:1 untuk panjang di atas 200 cm.`
+      `Panjang film (${result.totalLengthCm} cm) melebihi batas render PNG browser (${MAX_CLIENT_PNG_LENGTH_CM} cm). Gunakan Download PDF 1:1 untuk panjang di atas 200 cm.`,
     );
   }
 
   const widthPx = cmToPxAtDpi(config.rollWidthCm, 300);
   const heightPx = cmToPxAtDpi(result.totalLengthCm, 300);
 
-  const canvas = document.createElement('canvas');
+  const canvas = document.createElement("canvas");
   canvas.width = widthPx;
   canvas.height = heightPx;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext("2d");
   if (!ctx) {
-    throw new Error('Gagal membuat canvas untuk ekspor PNG.');
+    throw new Error("Gagal membuat canvas untuk ekspor PNG.");
   }
 
   ctx.clearRect(0, 0, widthPx, heightPx);
@@ -381,7 +395,7 @@ export async function exportPng300Dpi(
 
       if (config.showCutMarks) {
         ctx.save();
-        ctx.strokeStyle = 'rgba(80, 80, 80, 0.7)';
+        ctx.strokeStyle = "rgba(80, 80, 80, 0.7)";
         ctx.lineWidth = 2;
         ctx.setLineDash([12, 12]);
         ctx.strokeRect(xPx, yPx, wPx, hPx);
@@ -398,17 +412,17 @@ export async function exportPng300Dpi(
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((b) => {
       if (b) resolve(b);
-      else reject(new Error('Gagal menghasilkan file PNG 300 DPI.'));
-    }, 'image/png');
+      else reject(new Error("Gagal menghasilkan file PNG 300 DPI."));
+    }, "image/png");
   });
 
-  const safeName = (config.clientName.trim() || 'gangsheet')
-    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+  const safeName = (config.clientName.trim() || "gangsheet")
+    .replace(/[^a-zA-Z0-9_-]+/g, "_")
     .toLowerCase();
-  const mirrorTag = config.mirrorExport ? '_mirror' : '';
+  const mirrorTag = config.mirrorExport ? "_mirror" : "";
   triggerDownload(
     blob,
-    `${safeName}_${config.rollWidthCm}x${Math.ceil(result.totalLengthCm)}cm_300dpi${mirrorTag}.png`
+    `${safeName}_${config.rollWidthCm}x${Math.ceil(result.totalLengthCm)}cm_300dpi${mirrorTag}.png`,
   );
 }
 
@@ -416,7 +430,8 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error('Gagal membaca data PNG untuk SVG.'));
+    reader.onerror = () =>
+      reject(new Error("Gagal membaca data PNG untuk SVG."));
     reader.readAsDataURL(blob);
   });
 }
@@ -433,10 +448,10 @@ function fmtNum(n: number): string {
 export async function exportSvgVector1To1(
   items: DesignItem[],
   config: GangSheetConfig,
-  result: PackingResult
+  result: PackingResult,
 ): Promise<void> {
   if (result.placedItems.length === 0 || result.totalLengthCm <= 0) {
-    throw new Error('Tidak ada desain yang tersusun untuk diekspor.');
+    throw new Error("Tidak ada desain yang tersusun untuk diekspor.");
   }
 
   const itemMap = new Map(items.map((item) => [item.id, item]));
@@ -466,8 +481,7 @@ export async function exportSvgVector1To1(
       if (ns.styles.trim()) styleChunks.push(ns.styles);
       if (ns.defs.trim()) defChunks.push(ns.defs);
 
-      const vb =
-        item.vectorViewBox ?? parseSvgMetadata(item.vectorSvg).viewBox;
+      const vb = item.vectorViewBox ?? parseSvgMetadata(item.vectorSvg).viewBox;
       vectorCache.set(placed.itemId, {
         body: ns.body,
         viewBox: vb,
@@ -516,23 +530,23 @@ export async function exportSvgVector1To1(
           const ow = placed.origWCm;
           const oh = placed.origHCm;
           bodyLines.push(
-            `    <g transform="translate(${fmtNum(cx)},${fmtNum(cy)}) rotate(${fmtNum(rot)})"><image x="${fmtNum(-ow / 2)}" y="${fmtNum(-oh / 2)}" width="${fmtNum(ow)}" height="${fmtNum(oh)}" href="${dataUrl}" xlink:href="${dataUrl}" preserveAspectRatio="none" /></g>`
+            `    <g transform="translate(${fmtNum(cx)},${fmtNum(cy)}) rotate(${fmtNum(rot)})"><image x="${fmtNum(-ow / 2)}" y="${fmtNum(-oh / 2)}" width="${fmtNum(ow)}" height="${fmtNum(oh)}" href="${dataUrl}" xlink:href="${dataUrl}" preserveAspectRatio="none" /></g>`,
           );
         } else if (rot === 90) {
           bodyLines.push(
-            `    <g transform="translate(${fmtNum(x + w)},${fmtNum(y)}) rotate(90)"><image x="0" y="0" width="${fmtNum(h)}" height="${fmtNum(w)}" href="${dataUrl}" xlink:href="${dataUrl}" preserveAspectRatio="none" /></g>`
+            `    <g transform="translate(${fmtNum(x + w)},${fmtNum(y)}) rotate(90)"><image x="0" y="0" width="${fmtNum(h)}" height="${fmtNum(w)}" href="${dataUrl}" xlink:href="${dataUrl}" preserveAspectRatio="none" /></g>`,
           );
         } else if (rot === 180) {
           bodyLines.push(
-            `    <g transform="translate(${fmtNum(x + w)},${fmtNum(y + h)}) rotate(180)"><image x="0" y="0" width="${fmtNum(w)}" height="${fmtNum(h)}" href="${dataUrl}" xlink:href="${dataUrl}" preserveAspectRatio="none" /></g>`
+            `    <g transform="translate(${fmtNum(x + w)},${fmtNum(y + h)}) rotate(180)"><image x="0" y="0" width="${fmtNum(w)}" height="${fmtNum(h)}" href="${dataUrl}" xlink:href="${dataUrl}" preserveAspectRatio="none" /></g>`,
           );
         } else if (rot === 270) {
           bodyLines.push(
-            `    <g transform="translate(${fmtNum(x)},${fmtNum(y + h)}) rotate(-90)"><image x="0" y="0" width="${fmtNum(h)}" height="${fmtNum(w)}" href="${dataUrl}" xlink:href="${dataUrl}" preserveAspectRatio="none" /></g>`
+            `    <g transform="translate(${fmtNum(x)},${fmtNum(y + h)}) rotate(-90)"><image x="0" y="0" width="${fmtNum(h)}" height="${fmtNum(w)}" href="${dataUrl}" xlink:href="${dataUrl}" preserveAspectRatio="none" /></g>`,
           );
         } else {
           bodyLines.push(
-            `    <image x="${fmtNum(x)}" y="${fmtNum(y)}" width="${fmtNum(w)}" height="${fmtNum(h)}" href="${dataUrl}" xlink:href="${dataUrl}" preserveAspectRatio="none" />`
+            `    <image x="${fmtNum(x)}" y="${fmtNum(y)}" width="${fmtNum(w)}" height="${fmtNum(h)}" href="${dataUrl}" xlink:href="${dataUrl}" preserveAspectRatio="none" />`,
           );
         }
       }
@@ -540,7 +554,7 @@ export async function exportSvgVector1To1(
 
     if (config.showCutMarks) {
       bodyLines.push(
-        `    <rect x="${fmtNum(x)}" y="${fmtNum(y)}" width="${fmtNum(w)}" height="${fmtNum(h)}" fill="none" stroke="#555555" stroke-width="0.03" stroke-dasharray="0.2 0.2" />`
+        `    <rect x="${fmtNum(x)}" y="${fmtNum(y)}" width="${fmtNum(w)}" height="${fmtNum(h)}" fill="none" stroke="#555555" stroke-width="0.03" stroke-dasharray="0.2 0.2" />`,
       );
     }
   }
@@ -552,14 +566,14 @@ export async function exportSvgVector1To1(
     styleChunks.length > 0 || defChunks.length > 0
       ? `  <defs>\n${
           styleChunks.length > 0
-            ? `    <style type="text/css"><![CDATA[\n${styleChunks.join('\n')}\n    ]]></style>\n`
-            : ''
-        }${defChunks.length > 0 ? `${defChunks.join('\n')}\n` : ''}  </defs>\n`
-      : '';
+            ? `    <style type="text/css"><![CDATA[\n${styleChunks.join("\n")}\n    ]]></style>\n`
+            : ""
+        }${defChunks.length > 0 ? `${defChunks.join("\n")}\n` : ""}  </defs>\n`
+      : "";
 
   const contentGroup = config.mirrorExport
-    ? `  <g transform="translate(${rollW},0) scale(-1,1)">\n${bodyLines.join('\n')}\n  </g>`
-    : `  <g>\n${bodyLines.join('\n')}\n  </g>`;
+    ? `  <g transform="translate(${rollW},0) scale(-1,1)">\n${bodyLines.join("\n")}\n  </g>`
+    : `  <g>\n${bodyLines.join("\n")}\n  </g>`;
 
   const svgOutput = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${rollW}cm" height="${totalH}cm" viewBox="0 0 ${rollW} ${totalH}">
@@ -567,14 +581,14 @@ ${defsSection}${contentGroup}
 </svg>
 `;
 
-  const blob = new Blob([svgOutput], { type: 'image/svg+xml;charset=utf-8' });
-  const safeName = (config.clientName.trim() || 'gangsheet')
-    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+  const blob = new Blob([svgOutput], { type: "image/svg+xml;charset=utf-8" });
+  const safeName = (config.clientName.trim() || "gangsheet")
+    .replace(/[^a-zA-Z0-9_-]+/g, "_")
     .toLowerCase();
-  const mirrorTag = config.mirrorExport ? '_mirror' : '';
+  const mirrorTag = config.mirrorExport ? "_mirror" : "";
   triggerDownload(
     blob,
-    `${safeName}_${config.rollWidthCm}x${Math.ceil(result.totalLengthCm)}cm_vector_1to1${mirrorTag}.svg`
+    `${safeName}_${config.rollWidthCm}x${Math.ceil(result.totalLengthCm)}cm_vector_1to1${mirrorTag}.svg`,
   );
 }
 
@@ -587,19 +601,19 @@ export async function exportCdrNativeCmyk(
   items: DesignItem[],
   config: GangSheetConfig,
   result: PackingResult,
-  customLayoutName?: string
+  customLayoutName?: string,
 ): Promise<void> {
   if (result.placedItems.length === 0 || result.totalLengthCm <= 0) {
-    throw new Error('Tidak ada desain yang tersusun untuk diekspor.');
+    throw new Error("Tidak ada desain yang tersusun untuk diekspor.");
   }
 
   const itemMap = new Map(items.map((item) => [item.id, item]));
-  const trimmedLayoutName = customLayoutName?.trim() ?? '';
-  const cleanLayoutFileName = trimmedLayoutName.replace(/[\\/:*?"<>|]+/g, '_');
-  const safeName = (config.clientName.trim() || 'gangsheet')
-    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+  const trimmedLayoutName = customLayoutName?.trim() ?? "";
+  const cleanLayoutFileName = trimmedLayoutName.replace(/[\\/:*?"<>|]+/g, "_");
+  const safeName = (config.clientName.trim() || "gangsheet")
+    .replace(/[^a-zA-Z0-9_-]+/g, "_")
     .toLowerCase();
-  const mirrorTag = config.mirrorExport ? '_mirror' : '';
+  const mirrorTag = config.mirrorExport ? "_mirror" : "";
 
   const sheets =
     result.sheets && result.sheets.length > 0
@@ -616,13 +630,13 @@ export async function exportCdrNativeCmyk(
 
   for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
     const sheet = sheets[sIdx];
-    const partTag = sheets.length > 1 ? `_part${sIdx + 1}` : '';
+    const partTag = sheets.length > 1 ? `_part${sIdx + 1}` : "";
     const fileName = cleanLayoutFileName
       ? `${cleanLayoutFileName}${partTag}.cdr`
       : `${safeName}${partTag}_${config.rollWidthCm}x${Math.ceil(sheet.lengthCm)}cm_cmyk_1to1${mirrorTag}.cdr`;
 
     const sheetPlaced = result.placedItems.filter(
-      (p) => (p.sheetIndex ?? 0) === sheet.sheetIndex
+      (p) => (p.sheetIndex ?? 0) === sheet.sheetIndex,
     );
     if (sheetPlaced.length === 0) continue;
 
@@ -632,7 +646,7 @@ export async function exportCdrNativeCmyk(
     const placements = sheetPlaced.map((placed) => {
       const item = itemMap.get(placed.itemId);
       const isFineRotated = Boolean(
-        item && (item.manualRotationDeg ?? 0) % 90 !== 0
+        item && (item.manualRotationDeg ?? 0) % 90 !== 0,
       );
 
       // Always use native CMYK CDR vector object when cdrSource is present (including fine/auto-straighten angles)
@@ -649,7 +663,7 @@ export async function exportCdrNativeCmyk(
           ? ((item?.manualRotationDeg ?? 0) + basePackerRot) % 360
           : basePackerRot;
       const hasTrimMeta = Boolean(
-        item && item.originalPx.w > 0 && item.originalPx.h > 0
+        item && item.originalPx.w > 0 && item.originalPx.h > 0,
       );
       const trimOffsetXNorm =
         hasTrimMeta && item
@@ -677,12 +691,21 @@ export async function exportCdrNativeCmyk(
         trimOffsetXNorm,
         trimOffsetYNorm,
         allowResize: Boolean(item?.userResized),
-        cdrSource: useNativeCdr ? item?.cdrSource : undefined,
+        cdrSource:
+          useNativeCdr && item?.cdrSource
+            ? {
+                ...item.cdrSource,
+                resetMasterRotation:
+                  item.cdrSource.resetMasterRotation ??
+                  (!item.cdrSource.removeSubStaticId &&
+                    !/^[A-Za-z0-9]+_bagian\d+/i.test(item.fileName)),
+              }
+            : undefined,
       };
     });
 
     formData.append(
-      'manifest',
+      "manifest",
       JSON.stringify({
         rollWidthCm: config.rollWidthCm,
         totalLengthCm: sheet.lengthCm,
@@ -690,23 +713,23 @@ export async function exportCdrNativeCmyk(
         mirrorExport: config.mirrorExport,
         fileName,
         placements,
-      })
+      }),
     );
 
     let res: Response;
     try {
-      res = await fetch('/api/export-cdr', {
-        method: 'POST',
+      res = await fetch("/api/export-cdr", {
+        method: "POST",
         body: formData,
       });
     } catch {
       throw new Error(
-        `Koneksi ke server terputus saat menyusun CDR${sheets.length > 1 ? ` Part ${sIdx + 1}` : ''}. Pastikan server Next.js berjalan.`
+        `Koneksi ke server terputus saat menyusun CDR${sheets.length > 1 ? ` Part ${sIdx + 1}` : ""}. Pastikan server Next.js berjalan.`,
       );
     }
 
     if (!res.ok) {
-      let errMsg = `Gagal mengekspor file CDR CMYK${sheets.length > 1 ? ` Part ${sIdx + 1}` : ''}.`;
+      let errMsg = `Gagal mengekspor file CDR CMYK${sheets.length > 1 ? ` Part ${sIdx + 1}` : ""}.`;
       try {
         const data = (await res.json()) as { error?: string };
         if (data.error) errMsg = data.error;
@@ -726,14 +749,14 @@ export async function exportCdrNativeCmyk(
     if (!data.ok || !data.downloadUrl) {
       throw new Error(
         data.error ||
-          `Server gagal menyiapkan file CDR${sheets.length > 1 ? ` Part ${sIdx + 1}` : ''}.`
+          `Server gagal menyiapkan file CDR${sheets.length > 1 ? ` Part ${sIdx + 1}` : ""}.`,
       );
     }
 
     if (sheets.length === 1) {
       const dlRes = await fetch(data.downloadUrl);
       if (!dlRes.ok) {
-        throw new Error('Gagal mengunduh file CDR dari server.');
+        throw new Error("Gagal mengunduh file CDR dari server.");
       }
       const cdrBlob = await dlRes.blob();
       triggerDownload(cdrBlob, data.fileName || fileName);
@@ -750,15 +773,28 @@ export async function exportCdrNativeCmyk(
       ? `${cleanLayoutFileName}.zip`
       : `${safeName}_${config.rollWidthCm}cm_${exportedParts.length}hal_cmyk_1to1${mirrorTag}.zip`;
     const zipUrl = `/api/export-cdr?zipParts=${encodeURIComponent(
-      JSON.stringify(exportedParts)
+      JSON.stringify(exportedParts),
     )}&name=${encodeURIComponent(zipName)}`;
     const zipRes = await fetch(zipUrl);
     if (!zipRes.ok) {
-      throw new Error('Gagal mengunduh arsip ZIP CDR dari server.');
+      throw new Error("Gagal mengunduh arsip ZIP CDR dari server.");
     }
     const zipBlob = await zipRes.blob();
     triggerDownload(zipBlob, zipName);
   }
+}
+
+export interface MarkerPreviewSummary {
+  batchLabel: string;
+  stacks: number;
+  fabricLayers: number;
+  tubularMode: boolean;
+  totalFabricMeter: number;
+  batchFabricMeter: number;
+  targetSummary: string;
+  batchDetail: string;
+  /** Info jumlah hasil & cadangan (+X), mis. "52 set (+2 cadangan)" atau "50 set (pas)" */
+  producedSummary?: string;
 }
 
 /**
@@ -770,10 +806,11 @@ export async function exportPreviewOverviewPng(
   config: GangSheetConfig,
   result: PackingResult,
   darkBg = false,
-  customLayoutName?: string
+  customLayoutName?: string,
+  markerSummary?: MarkerPreviewSummary,
 ): Promise<void> {
   if (result.placedItems.length === 0 || result.totalLengthCm <= 0) {
-    throw new Error('Tidak ada desain yang tersusun untuk diekspor.');
+    throw new Error("Tidak ada desain yang tersusun untuk diekspor.");
   }
 
   const sheets =
@@ -794,51 +831,190 @@ export async function exportPreviewOverviewPng(
 
   const pxPerCm = Math.max(
     4,
-    Math.min(12, Math.floor(2600 / Math.max(totalWcm, maxHcm)))
+    Math.min(12, Math.floor(2600 / Math.max(totalWcm, maxHcm))),
   );
 
   const sheetW = Math.round(config.rollWidthCm * pxPerCm);
   const sheetGapPx = Math.round(sheetGapCm * pxPerCm);
   const padX = 36;
-  const headerH = 52;
-  const labelH = 24;
+  const headerH = markerSummary ? 166 : 52;
+  const labelH = 26;
   const padBottom = 32;
 
-  const canvasW = Math.max(
-    640,
-    padX * 2 + sheets.length * sheetW + (sheets.length - 1) * sheetGapPx
-  );
-  const canvasH = headerH + labelH + 12 + Math.ceil(maxHcm * pxPerCm) + padBottom;
+  const totalSheetsRowW =
+    sheets.length * sheetW + (sheets.length - 1) * sheetGapPx;
+  const minHeaderW = markerSummary ? 1140 : 640;
+  const canvasW = Math.max(minHeaderW, padX * 2 + totalSheetsRowW);
+  const canvasH =
+    headerH + labelH + 14 + Math.ceil(maxHcm * pxPerCm) + padBottom;
+  const sheetRowStartX = markerSummary
+    ? Math.max(padX, Math.round((canvasW - totalSheetsRowW) / 2))
+    : padX;
 
-  const canvas = document.createElement('canvas');
+  const canvas = document.createElement("canvas");
   canvas.width = canvasW;
   canvas.height = canvasH;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext("2d");
   if (!ctx) {
-    throw new Error('Gagal membuat canvas pratinjau.');
+    throw new Error("Gagal membuat canvas pratinjau.");
   }
 
   // Workspace background
-  ctx.fillStyle = '#e2e8f0';
+  ctx.fillStyle = "#e2e8f0";
   ctx.fillRect(0, 0, canvasW, canvasH);
 
-  // Top summary bar
-  ctx.fillStyle = '#ffffff';
+  // Top summary header
+  ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, canvasW, headerH);
-  ctx.strokeStyle = '#cbd5e1';
+  ctx.strokeStyle = "#cbd5e1";
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, headerH - 0.5);
   ctx.lineTo(canvasW, headerH - 0.5);
   ctx.stroke();
 
-  const mirrorNote = config.mirrorExport ? ' • Mirror Aktif' : '';
-  const summaryText = `Roll ${config.rollWidthCm} cm  •  Total Panjang: ${result.totalLengthCm.toFixed(1)} cm (${result.totalLengthMeter.toFixed(2)} m)  •  ${result.totalItemsPlaced} pcs (${sheets.length} Kanvas)  •  Efisiensi: ${result.efficiencyPercent.toFixed(1)}%${mirrorNote}`;
-  ctx.fillStyle = '#0f172a';
-  ctx.font = 'bold 14px ui-sans-serif, system-ui, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(summaryText, padX, headerH / 2);
+  const mirrorNote = config.mirrorExport ? " • Mirror Aktif" : "";
+  if (markerSummary) {
+    const innerW = canvasW - padX * 2;
+    // Baris 1: Judul Layout + Badge Mode + Lebar Kain
+    const titleText = (customLayoutName || "Pola Potong Kaos").trim();
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "bold 20px ui-sans-serif, system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(titleText, padX, 26);
+
+    const titleW = ctx.measureText(titleText).width;
+    const badgeX = padX + titleW + 14;
+    const badgeText = `${markerSummary.batchLabel}  •  POLA POTONG KAOS${markerSummary.tubularMode ? " (KAIN SARUNG)" : ""}`;
+    ctx.font = "bold 11px ui-sans-serif, system-ui, sans-serif";
+    const badgeW = ctx.measureText(badgeText).width + 18;
+    ctx.fillStyle = "#4f46e5";
+    ctx.beginPath();
+    ctx.roundRect(badgeX, 14, badgeW, 24, 6);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(badgeText, badgeX + 9, 26);
+
+    ctx.fillStyle = "#334155";
+    ctx.font = "bold 15px ui-sans-serif, system-ui, sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText(
+      `Lebar Kain: ${config.rollWidthCm} cm${mirrorNote}`,
+      canvasW - padX,
+      26,
+    );
+    ctx.textAlign = "left";
+
+    // Baris 2: 6 Kartu Statistik besar & mudah dibaca
+    const cards: Array<{
+      label: string;
+      value: string;
+      sub?: string;
+      valueColor?: string;
+      bg?: string;
+      border?: string;
+    }> = [
+      {
+        label: "PANJANG / GELARAN",
+        value: `${result.totalLengthCm.toFixed(1)} cm`,
+        sub: `(${result.totalLengthMeter.toFixed(2)} m)`,
+      },
+      {
+        label: "TOTAL POLA",
+        value: `${result.totalItemsPlaced} pcs`,
+        sub: `${sheets.length} Kanvas`,
+      },
+      {
+        label: "EFISIENSI AREA",
+        value: `${result.efficiencyPercent.toFixed(1)}%`,
+        valueColor: result.efficiencyPercent >= 75 ? "#059669" : "#0f172a",
+        bg: "#ecfdf5",
+        border: "#a7f3d0",
+      },
+      {
+        label: "TUMPUKAN",
+        value: markerSummary.tubularMode
+          ? `${markerSummary.stacks} gelaran`
+          : `${markerSummary.stacks} lapis`,
+        sub: markerSummary.tubularMode
+          ? `${markerSummary.fabricLayers} lapis`
+          : undefined,
+        valueColor: "#312e81",
+        bg: "#eef2ff",
+        border: "#c7d2fe",
+      },
+      {
+        label: "TOTAL KAIN",
+        value: `${markerSummary.totalFabricMeter.toFixed(2)} m`,
+        valueColor: "#312e81",
+        bg: "#eef2ff",
+        border: "#c7d2fe",
+      },
+      {
+        label: "HASIL / LEBIH",
+        value: markerSummary.producedSummary || "-",
+        valueColor: "#047857",
+        bg: "#ecfdf5",
+        border: "#a7f3d0",
+      },
+    ];
+
+    const cardGap = 10;
+    const cardW = (innerW - cardGap * (cards.length - 1)) / cards.length;
+    const cardY = 48;
+    const cardH = 68;
+
+    for (let i = 0; i < cards.length; i++) {
+      const c = cards[i];
+      const cx = padX + i * (cardW + cardGap);
+      ctx.fillStyle = c.bg || "#f8fafc";
+      ctx.strokeStyle = c.border || "#e2e8f0";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(cx, cardY, cardW, cardH, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#64748b";
+      ctx.font = "bold 10px ui-sans-serif, system-ui, sans-serif";
+      ctx.textBaseline = "top";
+      ctx.fillText(c.label, cx + 12, cardY + 10);
+
+      ctx.fillStyle = c.valueColor || "#0f172a";
+      ctx.font = "bold 18px ui-sans-serif, system-ui, sans-serif";
+      ctx.fillText(c.value, cx + 12, cardY + 26, cardW - 22);
+
+      if (c.sub) {
+        ctx.fillStyle = "#64748b";
+        ctx.font = "600 11px ui-sans-serif, system-ui, sans-serif";
+        ctx.fillText(c.sub, cx + 12, cardY + 49, cardW - 22);
+      }
+    }
+
+    // Baris 3: Strip detail Target & Isi 1 gelaran
+    const stripY = 126;
+    const stripH = 30;
+    ctx.fillStyle = "#eef2ff";
+    ctx.strokeStyle = "#c7d2fe";
+    ctx.beginPath();
+    ctx.roundRect(padX, stripY, innerW, stripH, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#312e81";
+    ctx.font = "600 13px ui-sans-serif, system-ui, sans-serif";
+    ctx.textBaseline = "middle";
+    const detailLine = `Target: ${markerSummary.targetSummary}   •   Isi 1 gelaran: ${markerSummary.batchDetail}`;
+    ctx.fillText(detailLine, padX + 12, stripY + stripH / 2, innerW - 24);
+  } else {
+    const summaryText = `Roll ${config.rollWidthCm} cm  •  Total Panjang: ${result.totalLengthCm.toFixed(1)} cm (${result.totalLengthMeter.toFixed(2)} m)  •  ${result.totalItemsPlaced} pcs (${sheets.length} Kanvas)  •  Efisiensi: ${result.efficiencyPercent.toFixed(1)}%${mirrorNote}`;
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "bold 14px ui-sans-serif, system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(summaryText, padX, headerH / 2);
+  }
 
   // Load item images once
   const itemMap = new Map(items.map((i) => [i.id, i]));
@@ -854,8 +1030,8 @@ export async function exportPreviewOverviewPng(
           };
           img.onerror = () => resolve();
           img.src = item.objectUrl;
-        })
-    )
+        }),
+    ),
   );
 
   const marginPx = config.sideMarginCm * pxPerCm;
@@ -863,26 +1039,26 @@ export async function exportPreviewOverviewPng(
 
   for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
     const s = sheets[sIdx];
-    const sOriginX = padX + sIdx * (sheetW + sheetGapPx);
+    const sOriginX = sheetRowStartX + sIdx * (sheetW + sheetGapPx);
     const sOriginY = headerH + labelH + 10;
     const sH = Math.round(s.lengthCm * pxPerCm);
 
     // Label pill above each canvas
     const label = `Kanvas ${sIdx + 1} (${s.lengthCm.toFixed(1)} cm)`;
-    ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
+    ctx.font = "bold 11px ui-sans-serif, system-ui, sans-serif";
     const textW = ctx.measureText(label).width;
     const pillW = textW + 14;
     const pillH = 20;
     const pillY = sOriginY - pillH - 5;
-    ctx.fillStyle = '#2563eb';
+    ctx.fillStyle = "#2563eb";
     ctx.fillRect(sOriginX, pillY, pillW, pillH);
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
+    ctx.fillStyle = "#ffffff";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
     ctx.fillText(label, sOriginX + 7, pillY + pillH / 2);
 
     // Sheet drop shadow
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+    ctx.fillStyle = "rgba(15, 23, 42, 0.14)";
     ctx.fillRect(sOriginX + 4, sOriginY + 4, sheetW, sH);
 
     // Sheet background
@@ -891,19 +1067,19 @@ export async function exportPreviewOverviewPng(
     ctx.rect(sOriginX, sOriginY, sheetW, sH);
     ctx.clip();
 
-    ctx.fillStyle = darkBg ? '#1e293b' : '#ffffff';
+    ctx.fillStyle = darkBg ? "#1e293b" : "#ffffff";
     ctx.fillRect(sOriginX, sOriginY, sheetW, sH);
 
     // Margin box
     ctx.save();
-    ctx.strokeStyle = 'rgba(14, 165, 233, 0.55)';
+    ctx.strokeStyle = "rgba(14, 165, 233, 0.55)";
     ctx.lineWidth = 1;
     ctx.setLineDash([5, 4]);
     ctx.strokeRect(
       sOriginX + marginPx,
       sOriginY + topMarginPx,
       Math.max(0, sheetW - 2 * marginPx),
-      Math.max(0, sH - 2 * topMarginPx)
+      Math.max(0, sH - 2 * topMarginPx),
     );
     ctx.restore();
 
@@ -957,7 +1133,7 @@ export async function exportPreviewOverviewPng(
 
       if (config.showCutMarks) {
         ctx.save();
-        ctx.strokeStyle = 'rgba(30, 41, 59, 0.75)';
+        ctx.strokeStyle = "rgba(30, 41, 59, 0.75)";
         ctx.lineWidth = 1;
         ctx.setLineDash([4, 3]);
         ctx.strokeRect(x, y, w, h);
@@ -968,7 +1144,7 @@ export async function exportPreviewOverviewPng(
     ctx.restore();
 
     // Sheet outer border
-    ctx.strokeStyle = '#94a3b8';
+    ctx.strokeStyle = "#94a3b8";
     ctx.lineWidth = 1;
     ctx.strokeRect(sOriginX, sOriginY, sheetW, sH);
   }
@@ -976,20 +1152,20 @@ export async function exportPreviewOverviewPng(
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((b) => {
       if (b) resolve(b);
-      else reject(new Error('Gagal membuat gambar pratinjau PNG.'));
-    }, 'image/png');
+      else reject(new Error("Gagal membuat gambar pratinjau PNG."));
+    }, "image/png");
   });
 
-  const trimmedLayoutName = customLayoutName?.trim() ?? '';
-  const cleanLayoutFileName = trimmedLayoutName.replace(/[\\/:*?"<>|]+/g, '_');
-  const safeName = (config.clientName.trim() || 'gangsheet')
-    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+  const trimmedLayoutName = customLayoutName?.trim() ?? "";
+  const cleanLayoutFileName = trimmedLayoutName.replace(/[\\/:*?"<>|]+/g, "_");
+  const safeName = (config.clientName.trim() || "gangsheet")
+    .replace(/[^a-zA-Z0-9_-]+/g, "_")
     .toLowerCase();
   triggerDownload(
     blob,
     cleanLayoutFileName
       ? `${cleanLayoutFileName}.png`
-      : `${safeName}_preview_${config.rollWidthCm}cm_${sheets.length}hal.png`
+      : `${safeName}_preview_${config.rollWidthCm}cm_${sheets.length}hal.png`,
   );
 }
 
@@ -1000,20 +1176,20 @@ export async function exportPreviewOverviewPng(
 export function exportLayoutMetadataJson(
   namaLayout: string,
   totalLengthCm: number,
-  catatan: string
+  catatan: string,
 ): void {
   const trimmedName = namaLayout.trim();
   if (!trimmedName) {
-    throw new Error('Nama Layout wajib diisi sebelum download JSON.');
+    throw new Error("Nama Layout wajib diisi sebelum download JSON.");
   }
-  const cleanFileName = trimmedName.replace(/[\\/:*?"<>|]+/g, '_');
+  const cleanFileName = trimmedName.replace(/[\\/:*?"<>|]+/g, "_");
   const payload = {
     namaLayout: trimmedName,
     ukuran: Number(totalLengthCm.toFixed(1)),
     catatan: catatan.trim(),
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
-    type: 'application/json;charset=utf-8',
+    type: "application/json;charset=utf-8",
   });
   triggerDownload(blob, `${cleanFileName}.json`);
 }

@@ -13,12 +13,16 @@ import { PreviewCanvasPanel } from "@/components/PreviewCanvasPanel";
 import { RegionPickerModal } from "@/components/RegionPickerModal";
 import { useGangSheetWorker } from "@/hooks/useGangSheetWorker";
 import { readPngEmbeddedDpi, rotatePngBlobByAngle } from "@/lib/autoTrim";
-import { planMarkerLayers } from "@/lib/markerPlanner";
+import {
+  type MarkerBatchStrategy,
+  planMarkerLayers,
+} from "@/lib/markerPlanner";
 import {
   exportCdrNativeCmyk,
   exportLayoutMetadataJson,
   exportPdf1To1,
   exportPreviewOverviewPng,
+  type MarkerPreviewSummary,
 } from "@/lib/exporters";
 import {
   computeCroppedPdfBoxPt,
@@ -202,7 +206,11 @@ export default function HomePage() {
   const [exportError, setExportError] = useState<string | null>(null);
   const [markerMode, setMarkerMode] = useState(false);
   const [markerAllowSplit2, setMarkerAllowSplit2] = useState(true);
+  const [markerBatchStrategy, setMarkerBatchStrategy] =
+    useState<MarkerBatchStrategy>("single_batch");
   const [markerTubularMode, setMarkerTubularMode] = useState(true);
+  const [markerMinLengthCm, setMarkerMinLengthCm] = useState(500);
+  const [markerMaxLengthCm, setMarkerMaxLengthCm] = useState(600);
   const [markerPlan, setMarkerPlan] = useState<MarkerPlan | null>(null);
   const [markerBatchIndex, setMarkerBatchIndex] = useState(0);
   const [markerVirtualItems, setMarkerVirtualItems] = useState<DesignItem[]>([]);
@@ -1532,6 +1540,39 @@ export default function HomePage() {
       : items;
   const displayResult = activeMarkerBatch ? activeMarkerBatch.result : result;
 
+  const handleUpdateItemSizeGroup = useCallback(
+    (id: string, sizeGroup: string) => {
+      setItems((prev) =>
+        prev.map((i) =>
+          i.id === id
+            ? { ...i, sizeGroup: sizeGroup.trim().toUpperCase() || undefined }
+            : i,
+        ),
+      );
+    },
+    [],
+  );
+
+  const handleBulkUpdateSizeQty = useCallback(
+    (sizeGroup: string, qty: number) => {
+      const safeQty = Math.max(1, Math.min(5000, Math.round(qty)));
+      const targetKey = sizeGroup.trim().toUpperCase();
+      setItems((prev) =>
+        prev.map((i) => {
+          const itemKey =
+            i.sizeGroup?.trim().toUpperCase() ||
+            i.fileName.match(/^([A-Za-z0-9]+)_bagian\d+/i)?.[1]?.toUpperCase() ||
+            "SEMUA";
+          if (targetKey === "SEMUA" || itemKey === targetKey) {
+            return { ...i, qty: safeQty };
+          }
+          return i;
+        }),
+      );
+    },
+    [],
+  );
+
   const handleRunMarkerPlan = useCallback(async () => {
     if (items.length === 0) return;
     setUploadError(null);
@@ -1540,10 +1581,11 @@ export default function HomePage() {
     setMarkerProgress("Memulai perhitungan Pola Potong (5–6 m)...");
     try {
       const { plan, virtualItems } = await planMarkerLayers(items, config, {
-        minLengthCm: 500,
-        maxLengthCm: 600,
+        minLengthCm: Math.max(100, markerMinLengthCm),
+        maxLengthCm: Math.max(markerMinLengthCm + 10, markerMaxLengthCm),
         allowSplit2: markerAllowSplit2,
         tubularMode: markerTubularMode,
+        batchStrategy: markerBatchStrategy,
         onProgress: setMarkerProgress,
       });
       setMarkerPlan(plan);
@@ -1559,7 +1601,15 @@ export default function HomePage() {
       setIsPlanningMarker(false);
       setMarkerProgress(null);
     }
-  }, [items, config, markerAllowSplit2, markerTubularMode]);
+  }, [
+    items,
+    config,
+    markerAllowSplit2,
+    markerBatchStrategy,
+    markerTubularMode,
+    markerMinLengthCm,
+    markerMaxLengthCm,
+  ]);
 
   const handleExportPdf = useCallback(async () => {
     setExportError(null);
@@ -1608,6 +1658,37 @@ export default function HomePage() {
     }
   }, [namaLayout, displayResult.totalLengthCm, catatan]);
 
+  const activeMarkerSummary = useMemo<MarkerPreviewSummary | null>(() => {
+    if (!markerMode || !markerPlan || !activeMarkerBatch) return null;
+    // Ambil teks "Total XX set (+Y cadangan)" atau "0 lebih (pas)" jika tersedia di summaryText
+    const totalMatch = activeMarkerBatch.summaryText.match(
+      /Total\s+\d+\s+set\s*\(\+\d+\s+cadangan\)/i,
+    );
+    const pasMatch = activeMarkerBatch.summaryText.match(/0\s+lebih\s*\(pas\)/i);
+    const mult = markerPlan.tubularMode ? 2 : 1;
+    const batchProduced = activeMarkerBatch.stacks * activeMarkerBatch.setsPerLayer * mult;
+    const producedSummary = totalMatch
+      ? totalMatch[0].replace(/^Total\s+/i, "")
+      : pasMatch
+        ? `${batchProduced} set (0 lebih)`
+        : `${batchProduced} set (0 lebih)`;
+    return {
+      batchLabel: `Batch ${activeMarkerBatch.batchIndex + 1}/${markerPlan.batches.length}`,
+      stacks: activeMarkerBatch.stacks,
+      fabricLayers:
+        activeMarkerBatch.fabricLayers ??
+        (markerPlan.tubularMode
+          ? activeMarkerBatch.stacks * 2
+          : activeMarkerBatch.stacks),
+      tubularMode: Boolean(markerPlan.tubularMode),
+      totalFabricMeter: Number((markerPlan.totalFabricCm / 100).toFixed(2)),
+      batchFabricMeter: Number((activeMarkerBatch.totalFabricCm / 100).toFixed(2)),
+      targetSummary: markerPlan.baseSummaryText,
+      batchDetail: activeMarkerBatch.summaryText,
+      producedSummary,
+    };
+  }, [markerMode, markerPlan, activeMarkerBatch]);
+
   const handleExportPreview = useCallback(
     async (darkBg: boolean) => {
       if (!namaLayout.trim()) {
@@ -1625,6 +1706,7 @@ export default function HomePage() {
           displayResult,
           darkBg,
           namaLayout,
+          activeMarkerSummary ?? undefined,
         );
       } catch (err) {
         setExportError(
@@ -1634,7 +1716,7 @@ export default function HomePage() {
         setIsExportingPreview(false);
       }
     },
-    [exportItems, config, displayResult, namaLayout],
+    [exportItems, config, displayResult, namaLayout, activeMarkerSummary],
   );
 
   return (
@@ -1692,13 +1774,37 @@ export default function HomePage() {
             onToggleMarkerMode={(enabled) => {
               setMarkerMode(enabled);
               if (enabled) {
-                handleUpdateConfig({ sparrowRotationMode: "upright" });
+                setMarkerTubularMode(true);
+                setMarkerAllowSplit2(true);
+                setMarkerBatchStrategy("single_batch");
+                setMarkerMinLengthCm(500);
+                setMarkerMaxLengthCm(600);
+                handleUpdateConfig({
+                  sparrowRotationMode: "upright",
+                  maxSheetLengthCm: 0,
+                  sideMarginCm: 0,
+                  topBottomMarginCm: 0,
+                  gapCm: 0,
+                  ...(config.rollWidthCm === 60
+                    ? { rollPreset: "custom", rollWidthCm: 108 }
+                    : {}),
+                });
+              } else {
+                handleUpdateConfig({ sparrowRotationMode: "free" });
               }
             }}
             markerAllowSplit2={markerAllowSplit2}
             onToggleMarkerAllowSplit2={setMarkerAllowSplit2}
+            markerBatchStrategy={markerBatchStrategy}
+            onChangeMarkerBatchStrategy={setMarkerBatchStrategy}
             markerTubularMode={markerTubularMode}
             onToggleMarkerTubularMode={setMarkerTubularMode}
+            markerMinLengthCm={markerMinLengthCm}
+            markerMaxLengthCm={markerMaxLengthCm}
+            onChangeMarkerMinLengthCm={setMarkerMinLengthCm}
+            onChangeMarkerMaxLengthCm={setMarkerMaxLengthCm}
+            onUpdateItemSizeGroup={handleUpdateItemSizeGroup}
+            onBulkUpdateSizeQty={handleBulkUpdateSizeQty}
             markerPlan={markerPlan}
             markerBatchIndex={markerBatchIndex}
             onSelectMarkerBatch={setMarkerBatchIndex}
@@ -1713,6 +1819,7 @@ export default function HomePage() {
             items={displayItems}
             config={config}
             result={displayResult}
+            markerSummary={activeMarkerSummary}
             isLoading={isProcessingFiles || isPlanningMarker || (!markerMode && isPacking)}
             loadingText={
               isProcessingFiles

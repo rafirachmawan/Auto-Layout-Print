@@ -34,13 +34,28 @@ export async function splitDesignItemInHalf(
   item: DesignItem,
 ): Promise<[DesignItem, DesignItem]> {
   const img = await loadImageFromBlob(item.trimmedBlob);
-  const fullW = img.naturalWidth || item.trimmedPx.w;
-  const fullH = img.naturalHeight || item.trimmedPx.h;
+  const srcW = img.naturalWidth || item.trimmedPx.w;
+  const srcH = img.naturalHeight || item.trimmedPx.h;
+
+  // Untuk pola CDR asli (vektor di-clip langsung di CorelDRAW) atau gambar sangat besar,
+  // cukup gunakan resolusi preview maks 512 px agar belah-2 selesai < 20 ms & tidak pernah freeze browser!
+  const maxDim = item.cdrSource ? 512 : 1200;
+  const downScale = Math.min(1, maxDim / Math.max(1, srcW, srcH));
+  const fullW = Math.max(8, Math.round(srcW * downScale));
+  const fullH = Math.max(8, Math.round(srcH * downScale));
   const midX = Math.floor(fullW / 2);
 
   if (midX < 4 || fullW - midX < 4) {
     throw new Error(`Desain ${item.fileName} terlalu sempit untuk dibelah 2.`);
   }
+
+  // Gambar ulang ke 1 canvas kerja ukuran kecil (jika di-downscale) agar crop kiri & kanan super cepat
+  const workCanvas = document.createElement("canvas");
+  workCanvas.width = fullW;
+  workCanvas.height = fullH;
+  const workCtx = workCanvas.getContext("2d");
+  if (!workCtx) throw new Error("Canvas context tidak tersedia.");
+  workCtx.drawImage(img, 0, 0, srcW, srcH, 0, 0, fullW, fullH);
 
   const buildHalf = async (
     side: "left" | "right",
@@ -52,7 +67,7 @@ export async function splitDesignItemInHalf(
     rawCanvas.height = fullH;
     const rawCtx = rawCanvas.getContext("2d");
     if (!rawCtx) throw new Error("Canvas context tidak tersedia.");
-    rawCtx.drawImage(img, sx, 0, sw, fullH, 0, 0, sw, fullH);
+    rawCtx.drawImage(workCanvas, sx, 0, sw, fullH, 0, 0, sw, fullH);
 
     const imgData = rawCtx.getImageData(0, 0, sw, fullH);
     const trimBox = computeTrimBoundingBox(imgData.data, sw, fullH, 10) ?? {

@@ -20,6 +20,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { TablePhotoModal } from '@/components/TablePhotoModal';
+import type { MarkerBatchStrategy } from '@/lib/markerPlanner';
 import {
   DefectObstacle,
   DesignItem,
@@ -56,8 +57,16 @@ interface DesignListPanelProps {
   onToggleMarkerMode?: (enabled: boolean) => void;
   markerAllowSplit2?: boolean;
   onToggleMarkerAllowSplit2?: (enabled: boolean) => void;
+  markerBatchStrategy?: MarkerBatchStrategy;
+  onChangeMarkerBatchStrategy?: (strategy: MarkerBatchStrategy) => void;
   markerTubularMode?: boolean;
   onToggleMarkerTubularMode?: (enabled: boolean) => void;
+  markerMinLengthCm?: number;
+  markerMaxLengthCm?: number;
+  onChangeMarkerMinLengthCm?: (cm: number) => void;
+  onChangeMarkerMaxLengthCm?: (cm: number) => void;
+  onUpdateItemSizeGroup?: (id: string, sizeGroup: string) => void;
+  onBulkUpdateSizeQty?: (sizeGroup: string, qty: number) => void;
   markerPlan?: MarkerPlan | null;
   markerBatchIndex?: number;
   onSelectMarkerBatch?: (idx: number) => void;
@@ -92,8 +101,16 @@ export function DesignListPanel({
   onToggleMarkerMode,
   markerAllowSplit2 = true,
   onToggleMarkerAllowSplit2,
+  markerBatchStrategy = "single_batch",
+  onChangeMarkerBatchStrategy,
   markerTubularMode = true,
   onToggleMarkerTubularMode,
+  markerMinLengthCm = 500,
+  markerMaxLengthCm = 600,
+  onChangeMarkerMinLengthCm,
+  onChangeMarkerMaxLengthCm,
+  onUpdateItemSizeGroup,
+  onBulkUpdateSizeQty,
   markerPlan = null,
   markerBatchIndex = 0,
   onSelectMarkerBatch,
@@ -564,6 +581,30 @@ export function DesignListPanel({
                                   Vektor
                                 </span>
                               ) : null}
+                              {markerMode && onUpdateItemSizeGroup && (
+                                <select
+                                  value={
+                                    item.sizeGroup ||
+                                    item.fileName
+                                      .match(/^([A-Za-z0-9]+)_bagian\d+/i)?.[1]
+                                      ?.toUpperCase() ||
+                                    ""
+                                  }
+                                  onChange={(e) =>
+                                    onUpdateItemSizeGroup(item.id, e.target.value)
+                                  }
+                                  title="Kelompok Ukuran (Mode Pola Potong)"
+                                  className="shrink-0 rounded border border-indigo-200 bg-indigo-50 px-1 py-0.5 text-[9px] font-semibold text-indigo-800 focus:border-indigo-500 focus:outline-none"
+                                >
+                                  <option value="">Ukuran</option>
+                                  <option value="S">S</option>
+                                  <option value="M">M</option>
+                                  <option value="L">L</option>
+                                  <option value="XL">XL</option>
+                                  <option value="XXL">XXL</option>
+                                  <option value="3XL">3XL</option>
+                                </select>
+                              )}
                             </div>
                             <p className="truncate text-[10px] tabular-nums text-slate-500">
                               {item.trimmedPx.w}×{item.trimmedPx.h}px • T:{' '}
@@ -1023,58 +1064,16 @@ export function DesignListPanel({
             </label>
           </div>
 
-          <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-medium text-slate-600">
-                Arah Rotasi Pola
-              </span>
-              <span className="text-[10px] text-slate-400">
-                {(config.sparrowRotationMode ?? "free") === "upright"
-                  ? "Searah serat (tidak tidur)"
-                  : (config.sparrowRotationMode ?? "free") === "locked"
-                    ? "Tegak 0° saja"
-                    : "Semua sudut"}
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-1 rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
-              {(
-                [
-                  { id: "free", label: "Bebas" },
-                  { id: "upright", label: "Tegak 0°/180°" },
-                  { id: "locked", label: "Kunci 0°" },
-                ] as const
-              ).map((opt) => {
-                const active = (config.sparrowRotationMode ?? "free") === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() =>
-                      onUpdateConfig({ sparrowRotationMode: opt.id })
-                    }
-                    className={`rounded px-1.5 py-1 font-medium transition ${
-                      active
-                        ? "bg-blue-600 text-white shadow-xs"
-                        : "text-slate-600 hover:bg-white hover:text-slate-900"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Mode Pola Potong (5–6 meter + Tumpukan + Auto Pecah 2) */}
+          {/* Mode Pola Potong Kaos (Kain Sarung) — Pengaturan dikunci otomatis agar simpel untuk operator */}
           {onToggleMarkerMode && (
             <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 p-2.5 space-y-2">
               <label className="flex cursor-pointer items-center justify-between gap-2">
                 <div>
                   <div className="text-xs font-semibold text-indigo-950">
-                    Mode Pola Potong (5–6 m &amp; Tumpukan)
+                    Mode Pola Potong Kaos (Kain Sarung)
                   </div>
                   <div className="text-[10px] text-indigo-700">
-                    Wajib berdiri (0°/180°), panjang lapis 5–6 m, hitung tumpukan
+                    Khusus potong kaos kain sarung — aturan otomatis dikunci
                   </div>
                 </div>
                 <input
@@ -1087,29 +1086,101 @@ export function DesignListPanel({
 
               {markerMode && (
                 <div className="space-y-2 border-t border-indigo-200/70 pt-2">
-                  <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={markerTubularMode}
-                      onChange={(e) =>
-                        onToggleMarkerTubularMode?.(e.target.checked)
-                      }
-                      className="h-3.5 w-3.5 rounded border-indigo-300 text-indigo-600"
-                    />
-                    <span>Kain Sarung (2 lapis/gelaran + lipatan tepi)</span>
-                  </label>
+                  {/* Ringkasan aturan yang dikunci */}
+                  <div className="flex flex-wrap items-center gap-1 rounded-md border border-indigo-200/80 bg-white/90 px-2 py-1.5 text-[10px] font-medium text-indigo-900">
+                    <Lock className="h-3 w-3 shrink-0 text-indigo-600" />
+                    <span>Terkunci:</span>
+                    <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-indigo-800">
+                      Tegak 0°/180°
+                    </span>
+                    <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-indigo-800">
+                      Kain Sarung 2 Lapis
+                    </span>
+                    <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-indigo-800">
+                      Auto Belah Tepi
+                    </span>
+                    <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-indigo-800">
+                      Wajib 1 Batch (5–6 m)
+                    </span>
+                  </div>
 
-                  <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={markerAllowSplit2}
-                      onChange={(e) =>
-                        onToggleMarkerAllowSplit2?.(e.target.checked)
-                      }
-                      className="h-3.5 w-3.5 rounded border-indigo-300 text-indigo-600"
-                    />
-                    <span>Otomatis belah 2 di tepi lipatan jika lebih hemat</span>
-                  </label>
+                  {/* Pilihan cepat lebar kain sarung */}
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-medium text-indigo-900">
+                      Lebar Kain Sarung:
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {[108, 120].map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() =>
+                            onUpdateConfig({
+                              rollPreset: "custom",
+                              rollWidthCm: w,
+                              maxSheetLengthCm: 0,
+                              sideMarginCm: 0,
+                              topBottomMarginCm: 0,
+                              gapCm: 0,
+                            })
+                          }
+                          className={`rounded border px-2 py-0.5 text-[11px] font-semibold transition ${
+                            config.rollWidthCm === w
+                              ? "border-indigo-600 bg-indigo-600 text-white"
+                              : "border-indigo-200 bg-white text-indigo-800 hover:bg-indigo-50"
+                          }`}
+                        >
+                          {w} cm
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Cut Order Target cepat per Ukuran */}
+                  {items.length > 0 && onBulkUpdateSizeQty && (
+                    <div className="rounded border border-indigo-200 bg-white p-1.5 text-[10px]">
+                      <div className="mb-1 font-semibold text-indigo-900">
+                        Target Order per Ukuran (ubah serentak):
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(() => {
+                          const groupsMap = new Map<string, number>();
+                          for (const it of items) {
+                            const key =
+                              it.sizeGroup?.trim().toUpperCase() ||
+                              it.fileName
+                                .match(/^([A-Za-z0-9]+)_bagian\d+/i)?.[1]
+                                ?.toUpperCase() ||
+                              "SEMUA";
+                            if (!groupsMap.has(key)) groupsMap.set(key, it.qty);
+                          }
+                          return Array.from(groupsMap.entries()).map(([sg, q]) => (
+                            <label
+                              key={sg}
+                              className="flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5"
+                            >
+                              <span className="font-semibold text-slate-700">
+                                {sg === "SEMUA" ? "Semua" : sg}:
+                              </span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={5000}
+                                value={q}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (Number.isFinite(v) && v >= 1) {
+                                    onBulkUpdateSizeQty(sg, v);
+                                  }
+                                }}
+                                className="w-11 rounded border border-slate-200 bg-white px-1 py-0.5 text-right font-semibold text-slate-800"
+                              />
+                            </label>
+                          ));
+                        })()}
+                      </div>
+                    </div>
+                  )}
 
                   <button
                     type="button"
