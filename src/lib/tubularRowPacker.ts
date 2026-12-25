@@ -53,6 +53,8 @@ interface BuildOptions {
   allowSideStack: boolean;
   /** Izinkan flankFoldStack (separuh lengan di tepi kiri & kanan mengapit badan lebar di tengah) */
   allowFlankFoldStack: boolean;
+  /** Jika true, beri penalti jika pasangan badan menyisakan badan sempit jadi orphan (lebih baik badan terlebar yang masuk flankFoldStack) */
+  preferWidestOrphan?: boolean;
 }
 
 const GRID_CELLS_PER_CM = 4; // 0.25 cm per cell -> presisi tinggi & sangat cepat
@@ -217,8 +219,47 @@ function pickBestRowAction(
   let best: RowAction | null = null;
 
   const consider = (cand: RowAction) => {
-    if (!best || cand.score > best.score) {
-      best = cand;
+    let adjustedScore = cand.score;
+    if (opts.preferWidestOrphan && remainingBodies.length >= 3) {
+      // Cek apakah konsumsi ini menyisakan badan yang lebih sempit sebagai orphan dibanding badan terlebar
+      let widestRemainingW = 0;
+      let widestOrphanAfter = 0;
+      let narrowestOrphanAfter = Infinity;
+      const afterBodies = remainingBodies.filter(
+        (b) => (rem.get(b.id) ?? 0) - (cand.consume.get(b.id) ?? 0) > 0,
+      );
+      for (const b of afterBodies) {
+        if (b.targetCm.w > widestRemainingW) widestRemainingW = b.targetCm.w;
+      }
+      for (const b of afterBodies) {
+        const qB = (rem.get(b.id) ?? 0) - (cand.consume.get(b.id) ?? 0);
+        let hasPartner = false;
+        for (const o of afterBodies) {
+          const qO =
+            (rem.get(o.id) ?? 0) -
+            (cand.consume.get(o.id) ?? 0) -
+            (o.id === b.id ? 1 : 0);
+          if (qO <= 0) continue;
+          if (b.targetCm.w + o.targetCm.w + gap <= printableW + eps) {
+            hasPartner = true;
+            break;
+          }
+        }
+        if (!hasPartner && qB > 0) {
+          if (b.targetCm.w > widestOrphanAfter) widestOrphanAfter = b.targetCm.w;
+          if (b.targetCm.w < narrowestOrphanAfter) narrowestOrphanAfter = b.targetCm.w;
+        }
+      }
+      // Jika meninggalkan orphan yang bukan badan terlebar, beri penalti agar badan terlebar (mis. XXL)
+      // yang masuk flankFoldStack (sehingga celah samping jauh lebih sempit!)
+      if (narrowestOrphanAfter < widestRemainingW - 0.5) {
+        adjustedScore -= 0.22;
+      } else if (widestOrphanAfter > 0 && narrowestOrphanAfter >= widestRemainingW - 0.5) {
+        adjustedScore += 0.06;
+      }
+    }
+    if (!best || adjustedScore > best.score) {
+      best = { ...cand, score: adjustedScore };
     }
   };
 
@@ -977,7 +1018,7 @@ function stackRowsTrueShape(
   rows: RowBlueprint[],
   config: GangSheetConfig,
   firstRowRot?: 0 | 180,
-  tieBreakRot: 0 | 180 = 180,
+  tieBreakRot: 0 | 180 | "alt" = "alt",
 ): { result: PackingResult; usedFoldIds: Set<string> } {
   const t0 = performance.now();
   const sideM = config.sideMarginCm;
@@ -1047,14 +1088,21 @@ function stackRowsTrueShape(
   const usedFoldIds = new Set<string>();
   let currentMaxCellY = 0;
   let seq = 0;
+  let prevRowRot: 0 | 180 = firstRowRot ?? 180;
 
   for (let ri = 0; ri < rows.length; ri++) {
     const row = rows[ri];
-    const altTie: 0 | 180 = tieBreakRot === 180 ? 0 : 180;
+    const prefFirst: 0 | 180 =
+      tieBreakRot === "alt"
+        ? prevRowRot === 180
+          ? 0
+          : 180
+        : tieBreakRot;
+    const altTie: 0 | 180 = prefFirst === 180 ? 0 : 180;
     const preferredRots: Array<0 | 180> =
       ri === 0 && firstRowRot !== undefined
         ? [firstRowRot]
-        : [tieBreakRot, altTie];
+        : [prefFirst, altTie];
 
     let bestChoice: {
       specs: RowInstanceSpec[];
@@ -1062,6 +1110,7 @@ function stackRowsTrueShape(
       gxs: number[];
       placedGys: number[];
       newMaxCellY: number;
+      chosenRot: 0 | 180;
     } | null = null;
 
     for (const rot of preferredRots) {
@@ -1180,11 +1229,13 @@ function stackRowsTrueShape(
           gxs,
           placedGys,
           newMaxCellY: candMaxY,
+          chosenRot: rot,
         };
       }
     }
 
     if (!bestChoice) continue;
+    prevRowRot = bestChoice.chosenRot;
 
     for (let k = 0; k < bestChoice.specs.length; k++) {
       const sp = bestChoice.specs[k];
@@ -1252,7 +1303,7 @@ function stackRowsTrueShape(
         return y;
       };
 
-      let bestGx = m.gx;
+      const bestGx = m.gx;
       bestGy = trySlideUp(m.raster, m.gx, m.gy);
 
       // Untuk potongan utuh (bukan lipatan tepi), uji rotasi 0° <-> 180° di posisi X yang sama
@@ -1328,10 +1379,127 @@ function stackRowsTrueShape(
   };
 }
 
+function groupAtomicRowBlocks(rows: RowBlueprint[]): RowBlueprint[][] {
+  const blocks: RowBlueprint[][] = [];
+  for (let i = 0; i < rows.length; ) {
+    const cur = rows[i];
+    const next = rows[i + 1];
+    if (
+      cur.singleFold &&
+      !cur.singleFold.isSecondOfPair &&
+      next?.singleFold?.isSecondOfPair
+    ) {
+      blocks.push([cur, next]);
+      i += 2;
+    } else {
+      blocks.push([cur]);
+      i += 1;
+    }
+  }
+  return blocks;
+}
+
+function interleaveSleeveBodyRows(rows: RowBlueprint[]): RowBlueprint[] {
+  const blocks = groupAtomicRowBlocks(rows);
+  const sleeves = blocks.filter((b) => b[0].category === "sleeve");
+  const others = blocks.filter((b) => b[0].category !== "sleeve");
+  if (sleeves.length === 0 || others.length === 0) return rows;
+
+  const out: RowBlueprint[] = [];
+  const step = Math.max(1, Math.floor(others.length / sleeves.length));
+  let sIdx = 0;
+  for (let i = 0; i < others.length; i++) {
+    out.push(...others[i]);
+    if ((i + 1) % step === 0 && sIdx < sleeves.length) {
+      out.push(...sleeves[sIdx++]);
+    }
+  }
+  while (sIdx < sleeves.length) {
+    out.push(...sleeves[sIdx++]);
+  }
+  return out;
+}
+
+function optimizeRowOrderSA(
+  initialRows: RowBlueprint[],
+  initialPack: { result: PackingResult; usedFoldIds: Set<string> },
+  config: GangSheetConfig,
+  startRot: 0 | 180,
+  tieRot: 0 | 180 | "alt",
+  timeBudgetMs: number,
+): { result: PackingResult; usedFoldIds: Set<string> } {
+  const blocks = groupAtomicRowBlocks(initialRows);
+  if (blocks.length < 3) return initialPack;
+
+  // Mulberry32 deterministik agar hasil selalu konsisten 100%
+  let seed = 42;
+  const rand = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  let curBlocks = [...blocks];
+  let curLen = initialPack.result.totalLengthCm;
+  let bestPack = initialPack;
+  let bestLen = curLen;
+
+  const t0 = performance.now();
+  const maxIter = 44;
+
+  for (let iter = 0; iter < maxIter; iter++) {
+    if (performance.now() - t0 > timeBudgetMs) break;
+
+    const n = curBlocks.length;
+    const trial = [...curBlocks];
+    const move = rand();
+    const i = Math.floor(rand() * n);
+    let j = Math.floor(rand() * n);
+    if (i === j) j = (j + 1) % n;
+
+    if (move < 0.45) {
+      // Swap 2 blok baris
+      const tmp = trial[i];
+      trial[i] = trial[j];
+      trial[j] = tmp;
+    } else if (move < 0.8) {
+      // Pindahkan 1 blok baris ke posisi lain
+      const [moved] = trial.splice(i, 1);
+      trial.splice(j, 0, moved);
+    } else {
+      // Balik sub-segmen urutan baris
+      const lo = Math.min(i, j);
+      const hi = Math.max(i, j);
+      const sub = trial.slice(lo, hi + 1).reverse();
+      trial.splice(lo, hi - lo + 1, ...sub);
+    }
+
+    const flatRows = trial.flat();
+    const packed = stackRowsTrueShape(flatRows, config, startRot, tieRot);
+    const len = packed.result.totalLengthCm;
+    const delta = len - curLen;
+    const temp = Math.max(0.15, 2.8 * (1 - iter / maxIter));
+
+    if (delta < -0.02 || rand() < Math.exp(-delta / temp)) {
+      curBlocks = trial;
+      curLen = len;
+    }
+
+    if (len < bestLen - 0.02) {
+      bestLen = len;
+      bestPack = packed;
+    }
+  }
+
+  return bestPack;
+}
+
 /**
  * Mesin Utama Row-Block Tiling untuk Mode Pola Potong (Kain Sarung):
- * Menguji 4 strategi belah-tepi bebas (depan, belakang, maupun lengan di tepi kiri/kanan)
- * lalu memilih yang TERPENDEK & TERAPI pada grid true-shape `alphaMask` (< 120 ms).
+ * Menguji 6 strategi belah-tepi bebas (depan, belakang, maupun lengan di tepi kiri/kanan),
+ * selang-seling lengan-badan, serta Simulated Annealing urutan baris (saat `deepOptimize = true`)
+ * lalu memilih yang TERPENDEK & TERAPI pada grid true-shape `alphaMask`.
  */
 export function packTubularRowBlocks(
   allItems: DesignItem[],
@@ -1339,6 +1507,7 @@ export function packTubularRowBlocks(
   foldPairs: Map<string, FoldPair>,
   config: GangSheetConfig,
   allowSplit2: boolean,
+  deepOptimize = false,
 ): { result: PackingResult; usedFoldIds: Set<string> } {
   const printableW = config.rollWidthCm - 2 * config.sideMarginCm;
   const gap = Math.max(0, config.gapCm);
@@ -1525,32 +1694,81 @@ export function packTubularRowBlocks(
     );
     candidates.push(s5SleeveAlign);
     candidates.push([...s5SleeveAlign].reverse());
-  } else {
-    candidates.push(
-      buildRows({
-        allowSplit2: false,
-        foldPreferenceBonus: 0,
-        allowSideStack: true,
-        allowFlankFoldStack: false,
-      }),
+
+    // Strategi 7: Orphan-aware (utamakan badan terlebar masuk flankFoldStack agar celah samping minimal pada 3+ ukuran mis. L+XL+XXL)
+    const sOrphan = buildRows({
+      allowSplit2: true,
+      foldPreferenceBonus: 0.02,
+      allowSideStack: false,
+      allowFlankFoldStack: true,
+      preferWidestOrphan: true,
+    });
+    const sOrphanAlt = applyAlternatingBodyFoldShift(
+      sOrphan,
+      foldPairs,
+      printableW,
+      gap,
+      true,
+      false,
     );
+    candidates.push(sOrphanAlt);
+
+    // Strategi 8 (khusus deepOptimize): Selang-seling baris Lengan di antara baris Badan
+    if (deepOptimize) {
+      candidates.push(interleaveSleeveBodyRows(s5SleeveAlign));
+      candidates.push(interleaveSleeveBodyRows(s1));
+      candidates.push(interleaveSleeveBodyRows(sOrphanAlt));
+    }
+  } else {
+    const base = buildRows({
+      allowSplit2: false,
+      foldPreferenceBonus: 0,
+      allowSideStack: true,
+      allowFlankFoldStack: false,
+    });
+    candidates.push(base);
+    if (deepOptimize) {
+      candidates.push(interleaveSleeveBodyRows(base));
+    }
   }
 
   let bestPack: { result: PackingResult; usedFoldIds: Set<string> } | null =
     null;
+  let bestRows: RowBlueprint[] = candidates[0] ?? [];
+  let bestStartRot: 0 | 180 = 180;
+  let bestTieRot: 0 | 180 | "alt" = "alt";
+
   for (const candRows of candidates) {
-    // Uji kedua kombinasi (baris pertama 180°/0° x tie-break 180°/0°), ambil yang PALING PENDEK!
+    // Uji kombinasi (baris pertama 180°/0° x tie-break "alt"/180°/0°), ambil yang PALING PENDEK!
+    // Mode "alt" memastikan batas bawah-ketemu-bawah selalu selang-seling 180° <-> 0° agar bahu saling mengunci!
+    const tieModes: Array<0 | 180 | "alt"> = deepOptimize
+      ? ["alt", 180, 0]
+      : ["alt", 180];
     for (const startRot of [180, 0] as const) {
-      for (const tieRot of [180, 0] as const) {
+      for (const tieRot of tieModes) {
         const packed = stackRowsTrueShape(candRows, config, startRot, tieRot);
         if (
           !bestPack ||
           packed.result.totalLengthCm < bestPack.result.totalLengthCm - 0.05
         ) {
           bestPack = packed;
+          bestRows = candRows;
+          bestStartRot = startRot;
+          bestTieRot = tieRot;
         }
       }
     }
+  }
+
+  if (deepOptimize && bestPack && bestRows.length >= 3) {
+    bestPack = optimizeRowOrderSA(
+      bestRows,
+      bestPack,
+      config,
+      bestStartRot,
+      bestTieRot,
+      140,
+    );
   }
 
   return bestPack!;

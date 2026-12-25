@@ -1,5 +1,6 @@
 import { splitDesignItemInHalf } from "@/lib/markerSplit";
 import { extractSimplePolygonCm } from "@/lib/polygonContour";
+import { compactTubularTrueShape } from "@/lib/tubularCompactor";
 import { type FoldPair, packTubularRowBlocks } from "@/lib/tubularRowPacker";
 import type {
   DesignItem,
@@ -215,6 +216,13 @@ export async function planMarkerLayers(
     }
   }
 
+  const allLookupItemsById = new Map<string, DesignItem>();
+  for (const it of enabledItems) allLookupItemsById.set(it.id, it);
+  for (const pair of foldPairs.values()) {
+    allLookupItemsById.set(pair.leftHalf.id, pair.leftHalf);
+    allLookupItemsById.set(pair.rightHalf.id, pair.rightHalf);
+  }
+
   const packFast = (qtyById: Map<string, number>) =>
     packTubularRowBlocks(
       enabledItems,
@@ -222,27 +230,69 @@ export async function planMarkerLayers(
       foldPairs,
       config,
       allowSplit2 && tubularMode,
+      false,
     );
 
   const refineIfLowEfficiency = async (
     qtyById: Map<string, number>,
     fastPack: { result: PackingResult; usedFoldIds: Set<string> },
   ): Promise<{ result: PackingResult; usedFoldIds: Set<string> }> => {
-    if (fastPack.result.efficiencyPercent >= 80) return fastPack;
+    let best = fastPack;
+
+    // Tahap 2A: Optimasi urutan baris (Simulated Annealing) pada batch final
+    try {
+      const deepPack = packTubularRowBlocks(
+        enabledItems,
+        qtyById,
+        foldPairs,
+        config,
+        allowSplit2 && tubularMode,
+        true,
+      );
+      if (
+        deepPack.result.unplacedItemIds.length === 0 &&
+        deepPack.result.totalLengthCm > 0 &&
+        deepPack.result.totalLengthCm < best.result.totalLengthCm - 0.02
+      ) {
+        best = deepPack;
+      }
+    } catch {
+      // tetap pakai fastPack
+    }
+
+    // Tahap 2B: Global True-Shape Compactor (0.25 cm bitset, pocket-jump dari y=0, flip 0°↔180°)
+    try {
+      const compacted = compactTubularTrueShape(
+        best.result,
+        allLookupItemsById,
+        config,
+        foldPairs,
+      );
+      if (
+        compacted.totalLengthCm > 0 &&
+        compacted.totalLengthCm < best.result.totalLengthCm - 0.02
+      ) {
+        best = { result: compacted, usedFoldIds: best.usedFoldIds };
+      }
+    } catch {
+      // tetap pakai best sebelumnya
+    }
+
+    if (best.result.efficiencyPercent >= 80) return best;
     try {
       onProgress?.("Mengoptimalkan sisa ruang dengan True-Shape fallback...");
       const sp = await packByItemQty(enabledItems, qtyById, config, 8);
       if (
         sp.unplacedItemIds.length === 0 &&
         sp.totalLengthCm <= maxLengthCm &&
-        sp.totalLengthCm < fastPack.result.totalLengthCm - 5
+        sp.totalLengthCm < best.result.totalLengthCm - 5
       ) {
         return { result: sp, usedFoldIds: new Set() };
       }
     } catch {
       // tetap pakai hasil Row-Block
     }
-    return fastPack;
+    return best;
   };
 
   // Dalam mode Kain Sarung (2 lapis sekaligus), setiap 1 pola utuh di marker = 2 pcs jadi per gelaran
@@ -327,6 +377,22 @@ export async function planMarkerLayers(
   for (const k of sortedKs) {
     probeK(k);
     await yieldToUi();
+  }
+
+  // Jika ada kandidat k yang hanya sedikit melewati batas maxLengthCm (mis. 601–635 cm di probing cepat),
+  // coba rapatkan dulu dengan deepOptimize + 0.25 cm true-shape compactor agar tidak jatuh ke k lebih kecil!
+  for (const [k, packed] of Array.from(probeCache.entries())) {
+    if (
+      packed.result.unplacedItemIds.length === 0 &&
+      packed.result.totalLengthCm > maxLengthCm &&
+      packed.result.totalLengthCm <= maxLengthCm + 35
+    ) {
+      const refined = await refineIfLowEfficiency(makeKMap(k), packed);
+      if (refined.result.totalLengthCm < packed.result.totalLengthCm - 0.02) {
+        probeCache.set(k, refined);
+      }
+      await yieldToUi();
+    }
   }
 
   const validEntries = Array.from(probeCache.entries()).filter(
@@ -839,7 +905,17 @@ export async function planMarkerLayers(
             (a, b) =>
               sgList[b].rem - sgList[a].rem || sgList[a].area - sgList[b].area,
           );
-        let added = false;
+        if (order.length === 0) break;
+
+        // Evaluasi semua kandidat ukuran & pilih yang menghasilkan efisiensi lebar kain TERTINGGI
+        // (mis. M 50 cm + XXL 58 cm = 108 cm penuh, daripada XXL + XXL yang sisa lebar)
+        const maxRem = Math.max(1, ...order.map((idx) => sgList[idx].rem));
+        let bestStep: {
+          idx: number;
+          pack: { result: PackingResult; usedFoldIds: Set<string> };
+          score: number;
+        } | null = null;
+
         for (const idx of order) {
           const trial = [...counts];
           trial[idx] += 1;
@@ -848,13 +924,18 @@ export async function planMarkerLayers(
             trialPack.result.unplacedItemIds.length === 0 &&
             trialPack.result.totalLengthCm <= maxLengthCm
           ) {
-            counts[idx] += 1;
-            curPack = trialPack;
-            added = true;
-            break;
+            const effScore = trialPack.result.efficiencyPercent * 3.0;
+            const remScore = (sgList[idx].rem / maxRem) * 4.0;
+            const score = effScore + remScore;
+            if (!bestStep || score > bestStep.score) {
+              bestStep = { idx, pack: trialPack, score };
+            }
           }
         }
-        if (!added) break;
+
+        if (!bestStep) break;
+        counts[bestStep.idx] += 1;
+        curPack = bestStep.pack;
       }
 
       let bStacks = Infinity;
