@@ -7,16 +7,30 @@
   "isTurbular": true,
   "pola": [
     {
-      "idDesignPola": "dasugduasgu1",
-      "linkDesign": "https://s3.alamjaya.tech/design-cdr/fabe3217-8fcb-45e0-9319-d91d9ee6137e-layout_kaos_asli_real.cdr",
+      "idDesignPola": "hufdashjfghdjsa323-sadsadsad-KAOS",
+      "kodePola": "POLA-LONGSLEEVE",
+      "linkDesign": "https://s3.alamjaya.tech/design-cdr/2525f454-de18-4697-8f1f-a3fdf627ccfd-POLA_KAOS_FIX.cdr",
       "permintaan": [
         {
+          "kodeProduk": "LSP",
+          "kategoriSlug": "longsleeve",
+          "warna": "PUTIH",
           "ukuran": "XL",
           "jumlah": 5
         },
         {
+          "kodeProduk": "LSP",
+          "kategoriSlug": "longsleeve",
+          "warna": "PUTIH",
+          "ukuran": "XL",
+          "jumlah": 6
+        },
+        {
+          "kodeProduk": "LSB",
+          "kategoriSlug": "longsleeve",
+          "warna": "BIRU",
           "ukuran": "L",
-          "jumlah": 8
+          "jumlah": 4
         }
       ]
     }

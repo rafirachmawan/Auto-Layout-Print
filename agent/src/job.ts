@@ -9,11 +9,15 @@ import { packWithSparrow } from "./sparrow";
 import type {
   AjtJobRequest,
   AjtPolaEntry,
+  CadanganStokEntry,
   NormalizedJob,
+  NormalizedPermintaanItem,
   NormalizedPolaEntry,
   PackItem,
   SavedDesignRef,
   SavedLayout,
+  TargetStokEntry,
+  TotalGelaranByColor,
 } from "./types";
 
 export interface JobSuccess {
@@ -26,6 +30,12 @@ export interface JobSuccess {
   rollWidthCm: number;
   totalPieces: number;
   computeTimeMs: number;
+  /** Rincian tumpukan per warna (khusus Mode Pola Potong dengan field warna) */
+  totalGelaran?: TotalGelaranByColor[];
+  /** Kelebihan stok yang ikut terpotong per pola/warna */
+  cadanganStok?: CadanganStokEntry[];
+  /** Target permintaan asli dari payload BE AJT */
+  targetStok?: TargetStokEntry[];
   /** Koordinat penempatan untuk disimpan di BE AJT agar PC .print 100% identik */
   layout: SavedLayout;
 }
@@ -128,11 +138,38 @@ export function normalizeJob(raw: AjtJobRequest): NormalizedJob {
       typeof entry.idDesignPola === "string" && entry.idDesignPola.trim()
         ? entry.idDesignPola.trim()
         : undefined;
+    const kodePola =
+      typeof entry.kodePola === "string" && entry.kodePola.trim()
+        ? entry.kodePola.trim()
+        : undefined;
+    const cleanedPermintaan = Array.isArray(entry.permintaan)
+      ? entry.permintaan
+          .filter((p) => p && typeof p === "object")
+          .map((p) => {
+            const idPermintaan =
+              typeof p.idPermintaan === "string" && p.idPermintaan.trim()
+                ? p.idPermintaan.trim()
+                : undefined;
+            return {
+              ...(idPermintaan ? { idPermintaan } : {}),
+              kodeProduk: typeof p.kodeProduk === "string" ? p.kodeProduk.trim() : "",
+              kategoriSlug:
+                typeof p.kategoriSlug === "string" ? p.kategoriSlug.trim() : "",
+              warna:
+                typeof p.warna === "string" ? p.warna.trim().toUpperCase() : "",
+              ukuran: normalizeSize(String(p.ukuran ?? "")),
+              jumlah: Math.round(toNumber(p.jumlah) ?? 0),
+            };
+          })
+          .filter((p) => p.ukuran.length > 0 && p.jumlah > 0)
+      : [];
     normalizedPola.push({
       ...(idDesignPola ? { idDesignPola } : {}),
+      ...(kodePola ? { kodePola } : {}),
       linkDesign,
       ukuran: sizes,
       qtyBySize,
+      permintaan: cleanedPermintaan,
     });
   }
 
@@ -180,13 +217,35 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
   const items: PackItem[] = [];
   const designs: SavedDesignRef[] = [];
   const seenDesignIds = new Set<string>();
+  const allPermintaan: NormalizedPermintaanItem[] = [];
 
   for (const entry of job.pola) {
     const hash = linkHash(entry.linkDesign);
     const idDesignPola = entry.idDesignPola?.trim() || hash;
+    const kodePola = entry.kodePola?.trim() || idDesignPola;
     if (!seenDesignIds.has(idDesignPola)) {
       seenDesignIds.add(idDesignPola);
-      designs.push({ idDesignPola, linkDesign: entry.linkDesign });
+      designs.push({
+        idDesignPola,
+        ...(entry.kodePola ? { kodePola: entry.kodePola } : {}),
+        linkDesign: entry.linkDesign,
+      });
+    }
+    const kategoriBySize = new Map<string, string>();
+    for (const perm of entry.permintaan) {
+      allPermintaan.push({
+        ...(perm.idPermintaan ? { idPermintaan: perm.idPermintaan } : {}),
+        idDesignPola,
+        kodePola,
+        kodeProduk: perm.kodeProduk ?? "",
+        kategoriSlug: perm.kategoriSlug ?? "",
+        warna: perm.warna ?? "",
+        ukuran: perm.ukuran,
+        jumlah: perm.jumlah,
+      });
+      if (perm.kategoriSlug && !kategoriBySize.has(perm.ukuran)) {
+        kategoriBySize.set(perm.ukuran, perm.kategoriSlug);
+      }
     }
     const workDir = path.join(config.cacheDir, hash);
 
@@ -208,6 +267,9 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
       const next = (counterBySize.get(part.size) ?? 0) + 1;
       counterBySize.set(part.size, next);
       const packItem = buildPackItem(part, next, idDesignPola);
+      packItem.kodePola = kodePola;
+      const kat = kategoriBySize.get(part.size);
+      if (kat) packItem.kategoriSlug = kat;
       if (job.isMarkerMode) {
         packItem.qty = Math.max(1, entry.qtyBySize[part.size] ?? 1);
       }
@@ -239,6 +301,7 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
           isTurbular: job.isTurbular,
           minLengthCm: job.minPanjangCm,
           maxLengthCm: job.maxPanjangCm,
+          permintaanList: allPermintaan,
         },
       )
     : await packWithSparrow(items, {
@@ -264,6 +327,11 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
     rollWidthCm: job.lebar,
     totalPieces: outcome.totalItemsPlaced,
     computeTimeMs: Math.round(performance.now() - started),
+    ...(outcome.totalGelaranByColor
+      ? { totalGelaran: outcome.totalGelaranByColor }
+      : {}),
+    ...(outcome.cadanganStok ? { cadanganStok: outcome.cadanganStok } : {}),
+    ...(outcome.targetStok ? { targetStok: outcome.targetStok } : {}),
     layout: {
       ...outcome.layout,
       design: designs,

@@ -27,11 +27,16 @@ async function main(): Promise<void> {
     const payload = JSON.parse(raw) as AjtJobRequest;
     parsedPayload = payload;
     const result = await runJob(payload);
-    log.info("Payload ke BE AJT (job:status)", {
+    const bePayload: Record<string, unknown> = {
       idPermintaanPola: result.idPermintaanPola,
       panjang: result.totalLengthCm,
-      layout: result.layout,
-    });
+    };
+    if (result.totalGelaran) bePayload.totalGelaran = result.totalGelaran;
+    if (result.cadanganStok) bePayload.cadanganStok = result.cadanganStok;
+    if (result.targetStok) bePayload.targetStok = result.targetStok;
+    bePayload.layout = result.layout;
+
+    log.info("Payload ke BE AJT (job:status)", bePayload);
     console.log(JSON.stringify(result, null, 2));
   } catch (err) {
     const error = toAgentError(err);

@@ -169,7 +169,16 @@ function extractSavedLayout(raw: unknown): SavedLayoutPayload | null {
               : {}),
             ...(typeof p.totalGelaran === "number"
               ? { totalGelaran: p.totalGelaran }
-              : {}),
+              : Array.isArray(obj.totalGelaran)
+                ? {
+                    totalGelaran: (
+                      obj.totalGelaran as Array<{ jumlahGelaran?: unknown }>
+                    ).reduce(
+                      (s, g) => s + Math.max(0, Number(g?.jumlahGelaran) || 0),
+                      0,
+                    ),
+                  }
+                : {}),
             ...(typeof p.totalLapis === "number"
               ? { totalLapis: p.totalLapis }
               : {}),

@@ -1,15 +1,42 @@
 import type { AlphaMask } from "../../src/types/gangsheet";
 
 export interface AjtPermintaanItem {
+  idPermintaan?: string;
+  kodeProduk?: string;
+  kategoriSlug?: string;
+  warna?: string;
   ukuran: string;
   jumlah: number;
 }
 
 export interface AjtPolaEntry {
   idDesignPola?: string;
+  kodePola?: string;
   linkDesign: string;
   ukuran?: string[];
   permintaan?: AjtPermintaanItem[];
+}
+
+export interface TotalGelaranByColor {
+  warna: string;
+  jumlahGelaran: number;
+}
+
+export interface CadanganStokEntry {
+  kodePola: string;
+  kategoriSlug: string;
+  ukuran: string;
+  jumlah: number;
+  warna: string;
+}
+
+export interface TargetStokEntry {
+  idPermintaan?: string;
+  kodeProduk: string;
+  kategoriSlug: string;
+  warna: string;
+  ukuran: string;
+  jumlah: number;
 }
 
 /**
@@ -43,11 +70,24 @@ export interface AjtJobRequest {
   }>;
 }
 
+export interface NormalizedPermintaanItem {
+  idPermintaan?: string;
+  idDesignPola: string;
+  kodePola: string;
+  kodeProduk: string;
+  kategoriSlug: string;
+  warna: string;
+  ukuran: string;
+  jumlah: number;
+}
+
 export interface NormalizedPolaEntry {
   idDesignPola?: string;
+  kodePola?: string;
   linkDesign: string;
   ukuran: string[];
   qtyBySize: Record<string, number>;
+  permintaan: AjtPermintaanItem[];
 }
 
 export interface NormalizedJob {
@@ -99,6 +139,8 @@ export interface PackItem {
   fileName: string;
   size: string;
   idDesignPola?: string;
+  kodePola?: string;
+  kategoriSlug?: string;
   partId?: number;
   qty?: number;
   wCm: number;
@@ -121,6 +163,7 @@ export interface PackConfig {
 
 export interface SavedDesignRef {
   idDesignPola: string;
+  kodePola?: string;
   linkDesign: string;
 }
 
@@ -163,6 +206,8 @@ export interface SavedLayout {
   cadanganSet?: number;
   targetSummary?: string;
   batchDetail?: string;
+  /** Rincian per warna (disalin juga di level atas job:status) */
+  totalGelaranPerWarna?: TotalGelaranByColor[];
 }
 
 export interface PackOutcome {
@@ -172,4 +217,8 @@ export interface PackOutcome {
   unplaced: string[];
   computeTimeMs: number;
   layout: SavedLayout;
+  /** Rincian khusus Mode Pola Potong multi-warna untuk dikirim di level atas job:status BE AJT */
+  totalGelaranByColor?: TotalGelaranByColor[];
+  cadanganStok?: CadanganStokEntry[];
+  targetStok?: TargetStokEntry[];
 }

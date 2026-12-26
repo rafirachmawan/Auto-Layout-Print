@@ -1,7 +1,16 @@
 import { type FoldPair, packTubularRowBlocks } from "../../src/lib/tubularRowPacker";
 import type { AlphaMask, DesignItem, GangSheetConfig } from "../../src/types/gangsheet";
 import { packWithSparrow } from "./sparrow";
-import type { PackConfig, PackItem, PackOutcome, SavedLayoutItem } from "./types";
+import type {
+  CadanganStokEntry,
+  NormalizedPermintaanItem,
+  PackConfig,
+  PackItem,
+  PackOutcome,
+  SavedLayoutItem,
+  TargetStokEntry,
+  TotalGelaranByColor,
+} from "./types";
 
 function gcdTwo(a: number, b: number): number {
   let x = Math.abs(Math.round(a));
@@ -221,10 +230,146 @@ function buildScaledMapForStacks(
   return m;
 }
 
+/**
+ * Menghitung totalGelaran per warna, cadanganStok per (kodePola, kategoriSlug, warna),
+ * dan targetStok sesuai kontrak BE AJT saat payload membawa field `warna`.
+ */
+function computeColorBreakdown(
+  items: PackItem[],
+  tableQtyById: Map<string, number>,
+  permintaanList: NormalizedPermintaanItem[],
+  isTurbular: boolean,
+): {
+  totalGelaranByColor: TotalGelaranByColor[];
+  cadanganStok: CadanganStokEntry[];
+  targetStok: TargetStokEntry[];
+  totalStacksAllColors: number;
+  totalProducedPcs: number;
+  totalExtraPcs: number;
+  colorSummaryLine: string;
+} | null {
+  const hasColor = permintaanList.some((p) => p.warna.length > 0);
+  if (!hasColor || permintaanList.length === 0) return null;
+
+  const mult = isTurbular ? 2 : 1;
+
+  // Kumpulkan daftar warna unik sesuai urutan masuk
+  const colors: string[] = [];
+  for (const p of permintaanList) {
+    const w = p.warna || "DEFAULT";
+    if (!colors.includes(w)) colors.push(w);
+  }
+
+  // Kumpulkan setiap kombinasi unik (idDesignPola, ukuran) yang ada di meja
+  const slotMap = new Map<
+    string,
+    {
+      idDesignPola: string;
+      kodePola: string;
+      kategoriSlug: string;
+      ukuran: string;
+      onTable: number;
+    }
+  >();
+  for (const it of items) {
+    const dp = it.idDesignPola || "";
+    const sz = it.size.trim().toUpperCase();
+    const key = `${dp}|${sz}`;
+    if (!slotMap.has(key)) {
+      slotMap.set(key, {
+        idDesignPola: dp,
+        kodePola: it.kodePola || dp,
+        kategoriSlug: it.kategoriSlug || "",
+        ukuran: sz,
+        onTable: tableQtyById.get(it.id) ?? 0,
+      });
+    }
+  }
+
+  // Gabungkan permintaan dengan (warna, idDesignPola, ukuran) yang sama (mis. LSP PUTIH XL 5 + 6 = 11)
+  const demandByColorSlot = new Map<string, number>();
+  for (const p of permintaanList) {
+    const w = p.warna || "DEFAULT";
+    const key = `${w}|${p.idDesignPola}|${p.ukuran}`;
+    demandByColorSlot.set(key, (demandByColorSlot.get(key) ?? 0) + p.jumlah);
+  }
+
+  const totalGelaranByColor: TotalGelaranByColor[] = [];
+  const cadanganAgg = new Map<string, CadanganStokEntry>();
+  let totalStacksAllColors = 0;
+  let totalProducedPcs = 0;
+  let totalExtraPcs = 0;
+
+  for (const warna of colors) {
+    let gelaranForColor = 1;
+    for (const slot of slotMap.values()) {
+      const need =
+        demandByColorSlot.get(`${warna}|${slot.idDesignPola}|${slot.ukuran}`) ?? 0;
+      if (need > 0 && slot.onTable > 0) {
+        const g = Math.ceil(need / (slot.onTable * mult));
+        if (g > gelaranForColor) gelaranForColor = g;
+      }
+    }
+
+    totalGelaranByColor.push({ warna, jumlahGelaran: gelaranForColor });
+    totalStacksAllColors += gelaranForColor;
+
+    for (const slot of slotMap.values()) {
+      if (slot.onTable <= 0) continue;
+      const produced = slot.onTable * mult * gelaranForColor;
+      const need =
+        demandByColorSlot.get(`${warna}|${slot.idDesignPola}|${slot.ukuran}`) ?? 0;
+      const extra = Math.max(0, produced - need);
+      totalProducedPcs += produced;
+      totalExtraPcs += extra;
+
+      if (extra > 0) {
+        const cKey = `${slot.kodePola}|${slot.kategoriSlug}|${slot.ukuran}|${warna}`;
+        const prev = cadanganAgg.get(cKey);
+        if (prev) {
+          prev.jumlah += extra;
+        } else {
+          cadanganAgg.set(cKey, {
+            kodePola: slot.kodePola,
+            kategoriSlug: slot.kategoriSlug,
+            ukuran: slot.ukuran,
+            jumlah: extra,
+            warna,
+          });
+        }
+      }
+    }
+  }
+
+  const targetStok: TargetStokEntry[] = permintaanList.map((p) => ({
+    ...(p.idPermintaan ? { idPermintaan: p.idPermintaan } : {}),
+    kodeProduk: p.kodeProduk,
+    kategoriSlug: p.kategoriSlug,
+    warna: p.warna,
+    ukuran: p.ukuran,
+    jumlah: p.jumlah,
+  }));
+
+  const colorSummaryLine = totalGelaranByColor
+    .map((g) => `${g.warna}: ${g.jumlahGelaran} glr`)
+    .join(" · ");
+
+  return {
+    totalGelaranByColor,
+    cadanganStok: Array.from(cadanganAgg.values()),
+    targetStok,
+    totalStacksAllColors,
+    totalProducedPcs,
+    totalExtraPcs,
+    colorSummaryLine,
+  };
+}
+
 export interface AgentMarkerOptions {
   isTurbular: boolean;
   minLengthCm: number;
   maxLengthCm: number;
+  permintaanList?: NormalizedPermintaanItem[];
 }
 
 /**
@@ -238,7 +383,12 @@ export async function packAgentMarker(
   options: AgentMarkerOptions,
 ): Promise<PackOutcome> {
   const started = performance.now();
-  const { isTurbular, minLengthCm, maxLengthCm } = options;
+  const {
+    isTurbular,
+    minLengthCm,
+    maxLengthCm,
+    permintaanList = [],
+  } = options;
   const printableW = packConfig.rollWidthCm - 2 * packConfig.sideMarginCm;
   const targetMidCm = (minLengthCm + maxLengthCm) * 0.5;
 
@@ -430,25 +580,47 @@ export async function packAgentMarker(
         ? Number(Math.min(100, (totalArtworkArea / filmArea) * 100).toFixed(1))
         : 0;
 
-    const totalKainMeter = Number(
-      ((finalOut.totalLengthCm * stacks) / 100).toFixed(2),
+    const colorInfo = computeColorBreakdown(
+      items,
+      chosenMap,
+      permintaanList,
+      false,
     );
-    const prod = computeAccurateProduction(items, chosenMap, stacks, false);
+    const finalStacks = colorInfo ? colorInfo.totalStacksAllColors : stacks;
+    const totalKainMeter = Number(
+      ((finalOut.totalLengthCm * finalStacks) / 100).toFixed(2),
+    );
+    const prod = computeAccurateProduction(items, chosenMap, finalStacks, false);
+    const finalHasil = colorInfo ? colorInfo.totalProducedPcs : prod.hasilSet;
+    const finalCadangan = colorInfo ? colorInfo.totalExtraPcs : prod.cadanganSet;
+    const finalBatchDetail = colorInfo
+      ? `${finalOut.totalItemsPlaced} bagian (${colorInfo.colorSummaryLine}) · Total ${finalHasil} pcs (+${finalCadangan} cadangan)`
+      : prod.batchDetail;
 
     return {
       ...finalOut,
       computeTimeMs: Math.round(performance.now() - started),
+      ...(colorInfo
+        ? {
+            totalGelaranByColor: colorInfo.totalGelaranByColor,
+            cadanganStok: colorInfo.cadanganStok,
+            targetStok: colorInfo.targetStok,
+          }
+        : {}),
       layout: {
         ...finalOut.layout,
         isTurbular: false,
         efficiencyPercent,
-        totalGelaran: stacks,
-        totalLapis: stacks,
+        totalGelaran: finalStacks,
+        totalLapis: finalStacks,
         totalKainMeter,
-        hasilSet: prod.hasilSet,
-        cadanganSet: prod.cadanganSet,
+        hasilSet: finalHasil,
+        cadanganSet: finalCadangan,
         targetSummary,
-        batchDetail: prod.batchDetail,
+        batchDetail: finalBatchDetail,
+        ...(colorInfo
+          ? { totalGelaranPerWarna: colorInfo.totalGelaranByColor }
+          : {}),
       },
     };
   }
@@ -640,11 +812,25 @@ export async function packAgentMarker(
     };
   });
 
-  const fabricLayers = stacks * 2;
-  const totalKainMeter = Number(
-    ((bestPack.result.totalLengthCm * stacks) / 100).toFixed(2),
+  const colorInfo = computeColorBreakdown(
+    items,
+    chosenMap,
+    permintaanList,
+    true,
   );
-  const prod = computeAccurateProduction(items, chosenMap, stacks, true);
+  const finalStacks = colorInfo ? colorInfo.totalStacksAllColors : stacks;
+  const fabricLayers = finalStacks * 2;
+  const totalKainMeter = Number(
+    ((bestPack.result.totalLengthCm * finalStacks) / 100).toFixed(2),
+  );
+  const prod = computeAccurateProduction(items, chosenMap, finalStacks, true);
+  const finalHasil = colorInfo ? colorInfo.totalProducedPcs : prod.hasilSet;
+  const finalCadangan = colorInfo ? colorInfo.totalExtraPcs : prod.cadanganSet;
+  let totalPatternsOnTable = 0;
+  for (const q of chosenMap.values()) totalPatternsOnTable += q;
+  const finalBatchDetail = colorInfo
+    ? `${totalPatternsOnTable} pola di meja (${colorInfo.colorSummaryLine}) · Total ${finalHasil} pcs (+${finalCadangan} cadangan)`
+    : prod.batchDetail;
 
   return {
     totalLengthCm: bestPack.result.totalLengthCm,
@@ -652,6 +838,13 @@ export async function packAgentMarker(
     totalItemsPlaced: placedItems.length,
     unplaced: [],
     computeTimeMs: Math.round(performance.now() - started),
+    ...(colorInfo
+      ? {
+          totalGelaranByColor: colorInfo.totalGelaranByColor,
+          cadanganStok: colorInfo.cadanganStok,
+          targetStok: colorInfo.targetStok,
+        }
+      : {}),
     layout: {
       design: [],
       rollWidthCm: packConfig.rollWidthCm,
@@ -664,13 +857,16 @@ export async function packAgentMarker(
       placedItems,
       isTurbular: true,
       efficiencyPercent: bestPack.result.efficiencyPercent,
-      totalGelaran: stacks,
+      totalGelaran: finalStacks,
       totalLapis: fabricLayers,
       totalKainMeter,
-      hasilSet: prod.hasilSet,
-      cadanganSet: prod.cadanganSet,
+      hasilSet: finalHasil,
+      cadanganSet: finalCadangan,
       targetSummary,
-      batchDetail: prod.batchDetail,
+      batchDetail: finalBatchDetail,
+      ...(colorInfo
+        ? { totalGelaranPerWarna: colorInfo.totalGelaranByColor }
+        : {}),
     },
   };
 }

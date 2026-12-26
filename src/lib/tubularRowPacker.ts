@@ -31,6 +31,11 @@ interface RowBlueprint {
   flankFoldStack?: {
     items: FoldPair[];
   };
+  /** Tumpukan 2-3 separuh lengan di tepi seberang `singleFold` untuk mengisi celah sisa (mis. 28 + 56 + 21.5 = 105.5 cm) */
+  oppositeFoldStack?: {
+    items: FoldPair[];
+    side: "left" | "right";
+  };
   middle: DesignItem[];
   usedWidthCm: number;
   maxHeightCm: number;
@@ -55,6 +60,8 @@ interface BuildOptions {
   allowFlankFoldStack: boolean;
   /** Jika true, beri penalti jika pasangan badan menyisakan badan sempit jadi orphan (lebih baik badan terlebar yang masuk flankFoldStack) */
   preferWidestOrphan?: boolean;
+  /** Jika true, prioritaskan badan yatim (> W/2 tanpa pasangan badan) mengambil lengan untuk flankFoldStack/sideStack sebelum baris lengan murni menghabiskannya */
+  prioritizeOrphanFlank?: boolean;
 }
 
 const GRID_CELLS_PER_CM = 4; // 0.25 cm per cell -> presisi tinggi & sangat cepat
@@ -246,15 +253,20 @@ function pickBestRowAction(
           }
         }
         if (!hasPartner && qB > 0) {
-          if (b.targetCm.w > widestOrphanAfter) widestOrphanAfter = b.targetCm.w;
-          if (b.targetCm.w < narrowestOrphanAfter) narrowestOrphanAfter = b.targetCm.w;
+          if (b.targetCm.w > widestOrphanAfter)
+            widestOrphanAfter = b.targetCm.w;
+          if (b.targetCm.w < narrowestOrphanAfter)
+            narrowestOrphanAfter = b.targetCm.w;
         }
       }
       // Jika meninggalkan orphan yang bukan badan terlebar, beri penalti agar badan terlebar (mis. XXL)
       // yang masuk flankFoldStack (sehingga celah samping jauh lebih sempit!)
       if (narrowestOrphanAfter < widestRemainingW - 0.5) {
         adjustedScore -= 0.22;
-      } else if (widestOrphanAfter > 0 && narrowestOrphanAfter >= widestRemainingW - 0.5) {
+      } else if (
+        widestOrphanAfter > 0 &&
+        narrowestOrphanAfter >= widestRemainingW - 0.5
+      ) {
         adjustedScore += 0.06;
       }
     }
@@ -513,6 +525,103 @@ function pickBestRowAction(
             opts.foldPreferenceBonus,
           ),
         });
+
+        // 4a-combo) Jika baris 1-sisi lipatan badan menyisakan celah >= 10 cm di tepi seberang
+        // (mis. 28 + 56 = 84 cm di kain 110 cm -> sisa 26 cm), isi tepi seberang dengan
+        // tumpukan 2-3 separuh lengan (mis. 21.5 cm -> total 105.5 cm = 96% penuh)!
+        const remOppW = printableW - usedW - gap;
+        if (
+          opts.allowFlankFoldStack &&
+          catF === "body" &&
+          catM === "body" &&
+          remOppW >= 10
+        ) {
+          const fittingOpp = avail
+            .filter((s) => {
+              if (s.id === fItem.id || s.id === mItem.id) return false;
+              const p = foldPairs.get(s.id);
+              if (!p) return false;
+              return (
+                halfWidthOf(p) <= remOppW + eps &&
+                s.targetCm.h <= maxH * 0.65
+              );
+            })
+            .sort(
+              (a, b) =>
+                halfWidthOf(foldPairs.get(b.id)!) -
+                  halfWidthOf(foldPairs.get(a.id)!) ||
+                b.targetCm.h - a.targetCm.h,
+            );
+
+          if (fittingOpp.length > 0) {
+            const oppPairs: FoldPair[] = [];
+            const oppConsume = new Map<string, number>(consume);
+            let stackH = 0;
+            let maxOppHw = 0;
+            const maxAllowedH = maxH * 1.15;
+            for (const s of fittingOpp) {
+              const p = foldPairs.get(s.id)!;
+              const oppHw = halfWidthOf(p);
+              const availS = (rem.get(s.id) ?? 0) - (oppConsume.get(s.id) ?? 0);
+              for (let c = 0; c < availS; c++) {
+                if (oppPairs.length >= 3) break;
+                const nextH =
+                  oppPairs.length === 0
+                    ? s.targetCm.h
+                    : stackH + gap + s.targetCm.h;
+                if (nextH <= maxAllowedH) {
+                  oppPairs.push(p);
+                  addConsume(oppConsume, s.id, 1);
+                  stackH = nextH;
+                  if (oppHw > maxOppHw) maxOppHw = oppHw;
+                } else {
+                  break;
+                }
+              }
+            }
+
+            if (oppPairs.length >= 2) {
+              const comboW = usedW + gap + maxOppHw;
+              const effH = Math.max(maxH, stackH);
+              const comboGk = `body_F1O_${fItem.id}_${mItem.id}x${maxPerRow}_${oppPairs[0].sourceId}x${oppPairs.length}`;
+              consider({
+                rows: [
+                  {
+                    singleFold: { pair, side: "right", isSecondOfPair: false },
+                    oppositeFoldStack: { items: oppPairs, side: "left" },
+                    middle: mid,
+                    usedWidthCm: comboW,
+                    maxHeightCm: effH,
+                    minHeightCm: Math.min(minH, stackH),
+                    category: "body",
+                    groupKey: comboGk,
+                  },
+                  {
+                    singleFold: { pair, side: "left", isSecondOfPair: true },
+                    oppositeFoldStack: { items: oppPairs, side: "right" },
+                    middle: mid,
+                    usedWidthCm: comboW,
+                    maxHeightCm: effH,
+                    minHeightCm: Math.min(minH, stackH),
+                    category: "body",
+                    groupKey: comboGk,
+                  },
+                ],
+                consume: oppConsume,
+                score: scoreRow(
+                  comboW,
+                  printableW,
+                  Math.min(minH, stackH),
+                  effH,
+                  true,
+                  true,
+                  opts.foldPreferenceBonus +
+                    (opts.prioritizeOrphanFlank ? 0.35 : 0.14),
+                ),
+              });
+            }
+          }
+        }
       }
 
       // 4b) 2 jenis di bagian utuh + 1 separuh di tepi (mis. 44 + 41 + 20.5 = 105.5 cm)
@@ -659,7 +768,7 @@ function pickBestRowAction(
               (Math.min(body.targetCm.h, stackH) / effH) * 0.28 +
               0.08 +
               opts.foldPreferenceBonus +
-              (bodyIsOrphan ? 0.42 : 0),
+              (bodyIsOrphan ? (opts.prioritizeOrphanFlank ? 0.92 : 0.42) : 0),
           });
         }
       }
@@ -738,7 +847,7 @@ function pickBestRowAction(
             areaFill * 1.15 +
             (Math.min(body.targetCm.h, stackH) / effH) * 0.28 +
             0.06 +
-            (bodyIsOrphan ? 0.38 : 0),
+            (bodyIsOrphan ? (opts.prioritizeOrphanFlank ? 0.88 : 0.38) : 0),
         });
       }
     }
@@ -965,6 +1074,54 @@ function buildRowInstanceSpecs(
     });
     corLeft = leftEdgeX + lItem.targetCm.w + gap;
     corRight = rightEdgeX - rItem.targetCm.w - gap;
+  } else if (row.singleFold && row.oppositeFoldStack) {
+    // Baris kombo 1-sisi lipatan badan + tumpukan separuh lengan di tepi seberang (mis. 28 + 56 + 21.5 = 105.5 cm)
+    const sfSide = forceSingleFoldSide ?? row.singleFold.side;
+    const oppSide: "left" | "right" = sfSide === "left" ? "right" : "left";
+    const fItem = pickFoldHalfForEdge(row.singleFold.pair, sfSide, rot);
+    const maxOppW = Math.max(
+      ...row.oppositeFoldStack.items.map((p) => halfWidthOf(p)),
+    );
+    const sfLeft = sfSide === "left" ? leftEdgeX : rightEdgeX - fItem.targetCm.w;
+    const midStartX =
+      sfSide === "left"
+        ? leftEdgeX + fItem.targetCm.w + gap
+        : leftEdgeX + maxOppW + gap;
+
+    // 1) Badan tengah diletakkan pertama (index 0) agar jadi patokan turun vertikal di stackRowsTrueShape
+    let curX = midStartX;
+    for (const m of row.middle) {
+      specs.push({ item: m, xCm: curX, localYCm: 0, rot, tag: "whole" });
+      curX += m.targetCm.w + gap;
+    }
+
+    // 2) Separuh badan di tepi lipatan sfSide
+    specs.push({
+      item: fItem,
+      xCm: sfLeft,
+      localYCm: 0,
+      rot,
+      tag: sfSide === "left" ? "foldL" : "foldR",
+      foldSourceId: row.singleFold.pair.sourceId,
+    });
+
+    // 3) Tumpukan 2-3 separuh lengan di tepi seberang oppSide
+    let curY = 0;
+    for (let k = 0; k < row.oppositeFoldStack.items.length; k++) {
+      const p = row.oppositeFoldStack.items[k];
+      const sRot: 0 | 180 = k % 2 === 0 ? rot : rot === 180 ? 0 : 180;
+      const oItem = pickFoldHalfForEdge(p, oppSide, sRot);
+      specs.push({
+        item: oItem,
+        xCm: oppSide === "left" ? leftEdgeX : rightEdgeX - oItem.targetCm.w,
+        localYCm: curY,
+        rot: sRot,
+        tag: oppSide === "left" ? "foldL" : "foldR",
+        foldSourceId: p.sourceId,
+      });
+      curY += oItem.targetCm.h + gap;
+    }
+    return specs;
   } else if (row.singleFold) {
     const side = forceSingleFoldSide ?? row.singleFold.side;
     const fItem = pickFoldHalfForEdge(row.singleFold.pair, side, rot);
@@ -1093,11 +1250,7 @@ function stackRowsTrueShape(
   for (let ri = 0; ri < rows.length; ri++) {
     const row = rows[ri];
     const prefFirst: 0 | 180 =
-      tieBreakRot === "alt"
-        ? prevRowRot === 180
-          ? 0
-          : 180
-        : tieBreakRot;
+      tieBreakRot === "alt" ? (prevRowRot === 180 ? 0 : 180) : tieBreakRot;
     const altTie: 0 | 180 = prefFirst === 180 ? 0 : 180;
     const preferredRots: Array<0 | 180> =
       ri === 0 && firstRowRot !== undefined
@@ -1124,7 +1277,10 @@ function stackRowsTrueShape(
       );
 
       let placedGys: number[];
-      if ((row.sideStack || row.flankFoldStack) && specs.length >= 2) {
+      if (
+        (row.sideStack || row.flankFoldStack || row.oppositeFoldStack) &&
+        specs.length >= 2
+      ) {
         let bodyGy = Math.min(gridH - 1, currentMaxCellY);
         while (bodyGy >= 4 && fitsPiece(rasters[0], gxs[0], bodyGy - 4)) {
           bodyGy -= 4;
@@ -1713,11 +1869,51 @@ export function packTubularRowBlocks(
     );
     candidates.push(sOrphanAlt);
 
+    // Strategi 7b: Prioritaskan badan yatim (mis. XL: 11 vs L: 4 pada kain 110 cm) mengambil lengan
+    // untuk flankFoldStack (21.5 + 56 + 21.5 = 99 cm) / sideStack (56 + 43 = 99 cm) sebelum baris lengan murni menghabiskannya!
+    const sOrphanFlank = buildRows({
+      allowSplit2: true,
+      foldPreferenceBonus: 0.02,
+      allowSideStack: false,
+      allowFlankFoldStack: true,
+      preferWidestOrphan: true,
+      prioritizeOrphanFlank: true,
+    });
+    const sOrphanFlankAlt = applyAlternatingBodyFoldShift(
+      sOrphanFlank,
+      foldPairs,
+      printableW,
+      gap,
+      true,
+      false,
+    );
+    candidates.push(sOrphanFlankAlt);
+    candidates.push([...sOrphanFlankAlt].reverse());
+
+    const sOrphanSide = buildRows({
+      allowSplit2: true,
+      foldPreferenceBonus: 0.02,
+      allowSideStack: true,
+      allowFlankFoldStack: true,
+      preferWidestOrphan: true,
+      prioritizeOrphanFlank: true,
+    });
+    const sOrphanSideAlt = applyAlternatingBodyFoldShift(
+      sOrphanSide,
+      foldPairs,
+      printableW,
+      gap,
+      true,
+      false,
+    );
+    candidates.push(sOrphanSideAlt);
+
     // Strategi 8 (khusus deepOptimize): Selang-seling baris Lengan di antara baris Badan
     if (deepOptimize) {
       candidates.push(interleaveSleeveBodyRows(s5SleeveAlign));
       candidates.push(interleaveSleeveBodyRows(s1));
       candidates.push(interleaveSleeveBodyRows(sOrphanAlt));
+      candidates.push(interleaveSleeveBodyRows(sOrphanFlankAlt));
     }
   } else {
     const base = buildRows({

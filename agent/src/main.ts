@@ -97,10 +97,13 @@ function startSocket(): Socket | null {
       emitStatus({ idPermintaanPola, status: "processing" });
       try {
         const result = await runJob(payload as never);
-        // Payload resmi ke BE AJT: idPermintaanPola + panjang (float, cm) + layout (koordinat).
+        // Payload resmi ke BE AJT: idPermintaanPola + panjang (float, cm) + layout (+ rincian warna bila Mode Pola Potong).
         emitStatus({
           idPermintaanPola: result.idPermintaanPola,
           panjang: result.totalLengthCm,
+          ...(result.totalGelaran ? { totalGelaran: result.totalGelaran } : {}),
+          ...(result.cadanganStok ? { cadanganStok: result.cadanganStok } : {}),
+          ...(result.targetStok ? { targetStok: result.targetStok } : {}),
           layout: result.layout,
         });
       } catch (err) {
