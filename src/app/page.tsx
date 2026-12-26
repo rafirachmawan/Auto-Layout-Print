@@ -158,6 +158,36 @@ function extractSavedLayout(raw: unknown): SavedLayoutPayload | null {
             totalLengthCm: Number(p.totalLengthCm),
             totalItemsPlaced: Number(p.totalItemsPlaced) || p.placedItems.length,
             placedItems: p.placedItems as SavedLayoutItem[],
+            ...(typeof p.isTurbular === "boolean"
+              ? { isTurbular: p.isTurbular }
+              : {}),
+            ...(typeof p.isTubular === "boolean"
+              ? { isTubular: p.isTubular }
+              : {}),
+            ...(typeof p.efficiencyPercent === "number"
+              ? { efficiencyPercent: p.efficiencyPercent }
+              : {}),
+            ...(typeof p.totalGelaran === "number"
+              ? { totalGelaran: p.totalGelaran }
+              : {}),
+            ...(typeof p.totalLapis === "number"
+              ? { totalLapis: p.totalLapis }
+              : {}),
+            ...(typeof p.totalKainMeter === "number"
+              ? { totalKainMeter: p.totalKainMeter }
+              : {}),
+            ...(typeof p.hasilSet === "number"
+              ? { hasilSet: p.hasilSet }
+              : {}),
+            ...(typeof p.cadanganSet === "number"
+              ? { cadanganSet: p.cadanganSet }
+              : {}),
+            ...(typeof p.targetSummary === "string"
+              ? { targetSummary: p.targetSummary }
+              : {}),
+            ...(typeof p.batchDetail === "string"
+              ? { batchDetail: p.batchDetail }
+              : {}),
           };
         }
       }
@@ -991,6 +1021,28 @@ export default function HomePage() {
               const isTubularSaved = Boolean(
                 savedLayout.isTurbular ?? savedLayout.isTubular ?? false,
               );
+              // Isi otomatis qty tiap item dari targetSummary (mis. "XL: 5 · L: 8 (52 bagian)")
+              if (isMarkerSavedLayout && savedLayout.targetSummary) {
+                const qtyBySize = new Map<string, number>();
+                const re = /([A-Za-z0-9]+)\s*:\s*(\d+)/g;
+                let m: RegExpExecArray | null;
+                while ((m = re.exec(savedLayout.targetSummary)) !== null) {
+                  const sz = m[1].trim().toUpperCase();
+                  const q = Number(m[2]);
+                  if (sz && Number.isFinite(q) && q > 0) qtyBySize.set(sz, q);
+                }
+                if (qtyBySize.size > 0) {
+                  for (const it of processed) {
+                    const sz =
+                      it.sizeGroup?.trim().toUpperCase() ||
+                      it.fileName.match(/^([A-Za-z0-9]+)_bagian\d+/i)?.[1]?.toUpperCase();
+                    if (sz && qtyBySize.has(sz)) {
+                      it.qty = qtyBySize.get(sz)!;
+                      it.sizeGroup = sz;
+                    }
+                  }
+                }
+              }
               const nextConfig: GangSheetConfig = {
                 ...config,
                 rollPreset:
@@ -1762,7 +1814,7 @@ export default function HomePage() {
     if (!markerMode || !markerPlan || !activeMarkerBatch) return null;
     // Ambil teks "Total XX set (+Y cadangan)" atau "0 lebih (pas)" jika tersedia di summaryText
     const totalMatch = activeMarkerBatch.summaryText.match(
-      /Total\s+\d+\s+set\s*\(\+\d+\s+cadangan\)/i,
+      /Total\s+\d+\s+(?:set|pcs)\s*\(\+\d+\s+cadangan[^)]*\)/i,
     );
     const pasMatch = activeMarkerBatch.summaryText.match(/0\s+lebih\s*\(pas\)/i);
     const mult = markerPlan.tubularMode ? 2 : 1;

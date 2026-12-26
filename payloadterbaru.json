@@ -1,35 +1,24 @@
 {
-  "isTurbular": true,
-  "design": [
-    {
-      "idDesignPola": "hufdashjfghdjsa323-sadsadsad",
-      "linkDesign": "https://s3.alamjaya.tech/design-cdr/28a7e25c-a7ef-41ad-8944-951501da26ba-LAYOUT_KAOS.cdr"
-    }
-  ],
-  "rollWidthCm": 180,
-  "sideMarginCm": 0,
-  "topBottomMarginCm": 0,
+  "idPermintaanPola": "31950cd5-48bb-4963-af85-4e2a567ad935",
+  "lebar": 110,
+  "marginX": 0,
+  "marginY": 0,
   "gapCm": 0,
-  "allowRotation": false,
-  "totalLengthCm": 554.0,
-  "efficiencyPercent": 96.7,
-  "totalGelaran": 5,
-  "totalLapis": 10,
-  "totalKainMeter": 27.7,
-  "totalItemsPlaced": 30,
-  "placedItems": [
+  "isTurbular": true,
+  "pola": [
     {
-      "fileName": "M_bagian1.png",
-      "idDesignPola": "hufdashjfghdjsa323-sadsadsad",
-      "partId": 27,
-      "sheetIndex": 0,
-      "xCm": 0,
-      "yCm": 0,
-      "wCm": 25.5,
-      "hCm": 72.0,
-      "rotated": false,
-      "rotationDeg": 0,
-      "clipHalf": "right"
+      "idDesignPola": "dasugduasgu1",
+      "linkDesign": "https://s3.alamjaya.tech/design-cdr/fabe3217-8fcb-45e0-9319-d91d9ee6137e-layout_kaos_asli_real.cdr",
+      "permintaan": [
+        {
+          "ukuran": "XL",
+          "jumlah": 5
+        },
+        {
+          "ukuran": "L",
+          "jumlah": 8
+        }
+      ]
     }
   ]
 }

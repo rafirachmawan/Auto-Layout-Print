@@ -232,7 +232,7 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
           rollWidthCm: job.lebar,
           sideMarginCm,
           topBottomMarginCm,
-          gapCm: job.isTurbular ? 0 : gapCm,
+          gapCm: 0,
           allowRotation: !job.isTurbular,
         },
         {

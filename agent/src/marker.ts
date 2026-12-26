@@ -145,6 +145,82 @@ function buildNodeFoldPair(item: PackItem, baseDesign: DesignItem): FoldPair | n
   };
 }
 
+/**
+ * Menghitung hasil produksi & cadangan secara akurat per ukuran (termasuk saat
+ * jumlah antar ukuran berbeda atau ganjil seperti XL: 5, L: 8!).
+ */
+function computeAccurateProduction(
+  items: PackItem[],
+  tableQtyById: Map<string, number>,
+  stacks: number,
+  isTurbular: boolean,
+): {
+  hasilSet: number;
+  cadanganSet: number;
+  batchDetail: string;
+} {
+  const mult = isTurbular ? 2 : 1;
+  const targetBySize = new Map<string, number>();
+  const tableBySize = new Map<string, number>();
+  let totalPatternsOnTable = 0;
+
+  for (const it of items) {
+    const sz = it.size.trim().toUpperCase() || "ALL";
+    const tq = Math.max(1, it.qty ?? 1);
+    const mq = tableQtyById.get(it.id) ?? 0;
+    totalPatternsOnTable += mq;
+    if (!targetBySize.has(sz)) targetBySize.set(sz, tq);
+    if (!tableBySize.has(sz)) tableBySize.set(sz, mq);
+  }
+
+  let totalProducedPcs = 0;
+  let totalExtraPcs = 0;
+  const extraParts: string[] = [];
+
+  for (const [sz, targetPcs] of targetBySize.entries()) {
+    const onTable = tableBySize.get(sz) ?? 0;
+    const producedPcs = onTable * mult * stacks;
+    const extraPcs = Math.max(0, producedPcs - targetPcs);
+    totalProducedPcs += producedPcs;
+    totalExtraPcs += extraPcs;
+    if (extraPcs > 0) {
+      extraParts.push(`${sz} +${extraPcs}`);
+    }
+  }
+
+  const extraNote =
+    totalExtraPcs > 0
+      ? ` · Total ${totalProducedPcs} pcs (+${totalExtraPcs} cadangan${extraParts.length > 0 ? `: ${extraParts.join(", ")}` : ""})`
+      : ` · Total ${totalProducedPcs} pcs (0 lebih)`;
+
+  const batchDetail = isTurbular
+    ? `${totalPatternsOnTable} pola di meja → jadi ${totalPatternsOnTable * 2} bagian${extraNote}`
+    : `${totalPatternsOnTable} bagian${extraNote}`;
+
+  return {
+    hasilSet: totalProducedPcs,
+    cadanganSet: totalExtraPcs,
+    batchDetail,
+  };
+}
+
+/**
+ * Jika 1 unit rasio FPB melebihi maxLengthCm (mis. XL: 5, L: 8 -> FPB(3,4)=1 -> 677 cm > 600 cm),
+ * buat peta qty proporsional untuk `S` gelaran agar panjang tetap <= maxLengthCm!
+ */
+function buildScaledMapForStacks(
+  items: PackItem[],
+  patternDemandById: Map<string, number>,
+  stacks: number,
+): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const it of items) {
+    const dem = patternDemandById.get(it.id) ?? 1;
+    m.set(it.id, Math.max(1, Math.ceil(dem / Math.max(1, stacks))));
+  }
+  return m;
+}
+
 export interface AgentMarkerOptions {
   isTurbular: boolean;
   minLengthCm: number;
@@ -167,12 +243,12 @@ export async function packAgentMarker(
   const targetMidCm = (minLengthCm + maxLengthCm) * 0.5;
 
   const patternDemandById = new Map<string, number>();
+  let maxPatternDemand = 1;
   for (const it of items) {
     const rawQty = Math.max(1, it.qty ?? 1);
-    patternDemandById.set(
-      it.id,
-      isTurbular ? Math.max(1, Math.ceil(rawQty / 2)) : rawQty,
-    );
+    const dem = isTurbular ? Math.max(1, Math.ceil(rawQty / 2)) : rawQty;
+    patternDemandById.set(it.id, dem);
+    if (dem > maxPatternDemand) maxPatternDemand = dem;
   }
 
   const activeGcd = computeGcd(
@@ -197,7 +273,7 @@ export async function packAgentMarker(
     return m;
   };
 
-  // Ringkasan target order per ukuran (mis. "M: 10 · XL: 15 · L: 20 (300 bagian)")
+  // Ringkasan target order per ukuran (mis. "XL: 5 · L: 8 (52 bagian)")
   const qtyBySize = new Map<string, number>();
   let totalOrderParts = 0;
   for (const it of items) {
@@ -286,29 +362,57 @@ export async function packAgentMarker(
         r.totalLengthCm >= minLengthCm && r.totalLengthCm <= maxLengthCm,
     );
 
-    let chosenK = 1;
+    let chosenMap = makeKMap(1);
+    let stacks = Math.max(1, activeGcd);
+
     if (inRange.length > 0) {
       inRange.sort((a, b) => {
         const extraA = Math.ceil(activeGcd / a[0]) * a[0] - activeGcd;
         const extraB = Math.ceil(activeGcd / b[0]) * b[0] - activeGcd;
         return extraA - extraB || b[0] - a[0];
       });
-      chosenK = inRange[0][0];
+      const chosenK = inRange[0][0];
+      chosenMap = makeKMap(chosenK);
+      stacks = Math.max(1, Math.ceil(activeGcd / chosenK));
     } else {
       const underMax = valid.filter(([, r]) => r.totalLengthCm <= maxLengthCm);
       if (underMax.length > 0) {
         underMax.sort((a, b) => b[1].totalLengthCm - a[1].totalLengthCm);
-        chosenK = underMax[0][0];
-      } else if (valid.length > 0) {
-        valid.sort((a, b) => a[1].totalLengthCm - b[1].totalLengthCm);
-        chosenK = valid[0][0];
+        const chosenK = underMax[0][0];
+        chosenMap = makeKMap(chosenK);
+        stacks = Math.max(1, Math.ceil(activeGcd / chosenK));
+      } else {
+        // 1 unit rasio FPB > maxLengthCm: skalakan proporsional ke S gelaran agar <= maxLengthCm!
+        const estS = Math.max(
+          2,
+          Math.ceil((unitArea * activeGcd) / Math.max(1, printableW * targetMidCm * 0.84)),
+        );
+        let bestScaled: { map: Map<string, number>; s: number; len: number } | null = null;
+        for (const sTry of [estS, estS + 1, Math.max(2, estS - 1)]) {
+          if (sTry > maxPatternDemand) continue;
+          const sMap = buildScaledMapForStacks(items, patternDemandById, sTry);
+          const trialItems = items.map((it) => ({ ...it, qty: sMap.get(it.id) ?? 1 }));
+          const r = await packWithSparrow(trialItems, {
+            ...packConfig,
+            allowRotation: true,
+            timeLimitSec: 5,
+          });
+          if (r.unplaced.length === 0 && r.totalLengthCm <= maxLengthCm) {
+            if (!bestScaled || r.totalLengthCm > bestScaled.len) {
+              bestScaled = { map: sMap, s: sTry, len: r.totalLengthCm };
+            }
+          }
+        }
+        if (bestScaled) {
+          chosenMap = bestScaled.map;
+          stacks = bestScaled.s;
+        }
       }
     }
 
-    const finalMap = makeKMap(chosenK);
     const finalItems = items.map((it) => ({
       ...it,
-      qty: finalMap.get(it.id) ?? 1,
+      qty: chosenMap.get(it.id) ?? 1,
     }));
     const finalOut = await packWithSparrow(finalItems, {
       ...packConfig,
@@ -326,18 +430,10 @@ export async function packAgentMarker(
         ? Number(Math.min(100, (totalArtworkArea / filmArea) * 100).toFixed(1))
         : 0;
 
-    const stacks = Math.max(1, Math.ceil(activeGcd / chosenK));
-    const producedSets = stacks * chosenK;
-    const extraSets = Math.max(0, producedSets - activeGcd);
     const totalKainMeter = Number(
       ((finalOut.totalLengthCm * stacks) / 100).toFixed(2),
     );
-    const totalOnTable = finalOut.totalItemsPlaced;
-    const extraNote =
-      extraSets > 0
-        ? ` · Total ${producedSets} set (+${extraSets} cadangan)`
-        : " · 0 lebih (pas)";
-    const batchDetail = `${totalOnTable} bagian${extraNote}`;
+    const prod = computeAccurateProduction(items, chosenMap, stacks, false);
 
     return {
       ...finalOut,
@@ -349,10 +445,10 @@ export async function packAgentMarker(
         totalGelaran: stacks,
         totalLapis: stacks,
         totalKainMeter,
-        hasilSet: producedSets,
-        cadanganSet: extraSets,
+        hasilSet: prod.hasilSet,
+        cadanganSet: prod.cadanganSet,
         targetSummary,
-        batchDetail,
+        batchDetail: prod.batchDetail,
       },
     };
   }
@@ -438,7 +534,12 @@ export async function packAgentMarker(
       p.result.totalLengthCm <= maxLengthCm,
   );
 
-  let chosenK = 1;
+  let chosenMap = makeKMap(1);
+  let stacks = Math.max(1, activeGcd);
+  let bestPack =
+    probeCache.get(1) ??
+    packTubularRowBlocks(designItems, makeKMap(1), foldPairs, gsConfig, true);
+
   if (inRange.length > 0) {
     inRange.sort((a, b) => {
       const effDiff = b[1].result.efficiencyPercent - a[1].result.efficiencyPercent;
@@ -450,23 +551,68 @@ export async function packAgentMarker(
         b[1].result.efficiencyPercent - a[1].result.efficiencyPercent
       );
     });
-    chosenK = inRange[0][0];
+    const chosenK = inRange[0][0];
+    chosenMap = makeKMap(chosenK);
+    stacks = Math.max(1, Math.ceil(activeGcd / chosenK));
+    bestPack = inRange[0][1];
   } else {
     const underMax = valid.filter(
       ([, p]) => p.result.totalLengthCm <= maxLengthCm,
     );
     if (underMax.length > 0) {
       underMax.sort((a, b) => b[1].result.totalLengthCm - a[1].result.totalLengthCm);
-      chosenK = underMax[0][0];
-    } else if (valid.length > 0) {
-      valid.sort((a, b) => a[1].result.totalLengthCm - b[1].result.totalLengthCm);
-      chosenK = valid[0][0];
+      const chosenK = underMax[0][0];
+      chosenMap = makeKMap(chosenK);
+      stacks = Math.max(1, Math.ceil(activeGcd / chosenK));
+      bestPack = underMax[0][1];
+    } else if (bestPack.result.totalLengthCm > maxLengthCm && maxPatternDemand >= 2) {
+      // 1 unit rasio FPB > maxLengthCm (mis. XL: 5, L: 8 -> 677 cm): skalakan proporsional ke S gelaran agar <= maxLengthCm!
+      const totalAllArea = items.reduce(
+        (s, it) => s + (patternDemandById.get(it.id) ?? 1) * it.wCm * it.hCm,
+        0,
+      );
+      const estS = Math.max(
+        2,
+        Math.ceil(totalAllArea / Math.max(1, printableW * targetMidCm * 0.92)),
+      );
+      const sCandidates = new Set<number>();
+      for (let d = -1; d <= 3; d++) {
+        const s = estS + d;
+        if (s >= 2 && s <= maxPatternDemand) sCandidates.add(s);
+      }
+      sCandidates.add(2);
+
+      let bestScaled: {
+        map: Map<string, number>;
+        s: number;
+        pack: ReturnType<typeof packTubularRowBlocks>;
+      } | null = null;
+
+      for (const sTry of Array.from(sCandidates).sort((a, b) => a - b)) {
+        const sMap = buildScaledMapForStacks(items, patternDemandById, sTry);
+        const packed = packTubularRowBlocks(designItems, sMap, foldPairs, gsConfig, true);
+        if (packed.result.unplacedItemIds.length > 0) continue;
+        if (packed.result.totalLengthCm <= maxLengthCm) {
+          if (
+            !bestScaled ||
+            (packed.result.totalLengthCm >= minLengthCm &&
+              bestScaled.pack.result.totalLengthCm < minLengthCm) ||
+            (packed.result.totalLengthCm >= minLengthCm ===
+              bestScaled.pack.result.totalLengthCm >= minLengthCm &&
+              packed.result.efficiencyPercent > bestScaled.pack.result.efficiencyPercent)
+          ) {
+            bestScaled = { map: sMap, s: sTry, pack: packed };
+          }
+        }
+      }
+
+      if (bestScaled) {
+        chosenMap = bestScaled.map;
+        stacks = bestScaled.s;
+        bestPack = bestScaled.pack;
+      }
     }
   }
-
-  const bestPack =
-    probeCache.get(chosenK) ??
-    packTubularRowBlocks(designItems, makeKMap(chosenK), foldPairs, gsConfig, true);
 
   const placedItems: SavedLayoutItem[] = bestPack.result.placedItems.map((p) => {
     let sourceId = p.itemId;
@@ -494,22 +640,11 @@ export async function packAgentMarker(
     };
   });
 
-  const stacks = Math.max(1, Math.ceil(activeGcd / chosenK));
   const fabricLayers = stacks * 2;
-  const producedSets = stacks * chosenK * 2;
-  const targetSets = activeGcd * 2;
-  const extraSets = Math.max(0, producedSets - targetSets);
   const totalKainMeter = Number(
     ((bestPack.result.totalLengthCm * stacks) / 100).toFixed(2),
   );
-  const kMap = makeKMap(chosenK);
-  let totalPatternsOnTable = 0;
-  for (const q of kMap.values()) totalPatternsOnTable += q;
-  const extraNote =
-    extraSets > 0
-      ? ` · Total ${producedSets} set (+${extraSets} cadangan)`
-      : " · 0 lebih (pas)";
-  const batchDetail = `${totalPatternsOnTable} pola di meja → jadi ${totalPatternsOnTable * 2} bagian${extraNote}`;
+  const prod = computeAccurateProduction(items, chosenMap, stacks, true);
 
   return {
     totalLengthCm: bestPack.result.totalLengthCm,
@@ -532,10 +667,10 @@ export async function packAgentMarker(
       totalGelaran: stacks,
       totalLapis: fabricLayers,
       totalKainMeter,
-      hasilSet: producedSets,
-      cadanganSet: extraSets,
+      hasilSet: prod.hasilSet,
+      cadanganSet: prod.cadanganSet,
       targetSummary,
-      batchDetail,
+      batchDetail: prod.batchDetail,
     },
   };
 }
