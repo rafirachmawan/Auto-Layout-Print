@@ -1,0 +1,325 @@
+{
+  "ok": true,
+  "idPermintaanPola": "e5c0d4fd-de91-4cf5-a3ce-4feb7ec795d2",
+  "totalLengthCm": 564,
+  "totalLengthExactCm": 564.01,
+  "rollWidthCm": 110,
+  "totalPieces": 18,
+  "computeTimeMs": 44648,
+  "totalGelaran": [
+    {
+      "warna": "PUTIH",
+      "jumlahGelaran": 1
+    },
+    {
+      "warna": "BIRU",
+      "jumlahGelaran": 2
+    }
+  ],
+  "cadanganStok": [
+    {
+      "kodePola": "POLA-LONGSLEEVE",
+      "kategoriSlug": "longsleeve",
+      "ukuran": "XL",
+      "jumlah": 1,
+      "warna": "PUTIH"
+    },
+    {
+      "kodePola": "POLA-LONGSLEEVE",
+      "kategoriSlug": "longsleeve",
+      "ukuran": "L",
+      "jumlah": 2,
+      "warna": "PUTIH"
+    },
+    {
+      "kodePola": "POLA-LONGSLEEVE",
+      "kategoriSlug": "longsleeve",
+      "ukuran": "XL",
+      "jumlah": 6,
+      "warna": "BIRU"
+    }
+  ],
+  "targetStok": [
+    {
+      "idPermintaan": "351ce93d-30ad-40d3-9fae-e616f7d10d33",
+      "kodeProduk": "LSP",
+      "kategoriSlug": "longsleeve",
+      "warna": "PUTIH",
+      "ukuran": "XL",
+      "jumlah": 5
+    },
+    {
+      "idPermintaan": "0dee7225-16d7-4c4c-ba8c-a2b8c791939c",
+      "kodeProduk": "LSB",
+      "kategoriSlug": "longsleeve",
+      "warna": "BIRU",
+      "ukuran": "XL",
+      "jumlah": 6
+    },
+    {
+      "idPermintaan": "a3067de5-1096-44b2-ab4b-6f4a1319c102",
+      "kodeProduk": "LSB",
+      "kategoriSlug": "longsleeve",
+      "warna": "BIRU",
+      "ukuran": "L",
+      "jumlah": 4
+    }
+  ],
+  "layout": {
+    "design": [
+      {
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "kodePola": "POLA-LONGSLEEVE",
+        "linkDesign": "https://s3.alamjaya.tech/design-cdr/cd5578b1-97ed-43c7-8e22-6d5b74d5823e-904f6f42-7b93-4b6f-ae48-b1c6d033271a-POLA_LONGSLEEVE_FIX.cdr"
+      }
+    ],
+    "rollWidthCm": 110,
+    "sideMarginCm": 0,
+    "topBottomMarginCm": 0,
+    "gapCm": 0,
+    "allowRotation": false,
+    "totalLengthCm": 564.01,
+    "totalItemsPlaced": 18,
+    "placedItems": [
+      {
+        "fileName": "XL_bagian4.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 224,
+        "sheetIndex": 0,
+        "xCm": 0,
+        "yCm": 0,
+        "wCm": 56,
+        "hCm": 75.02,
+        "rotated": false,
+        "rotationDeg": 0
+      },
+      {
+        "fileName": "XL_bagian4.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 224,
+        "sheetIndex": 0,
+        "xCm": 0,
+        "yCm": 75.25,
+        "wCm": 56,
+        "hCm": 75.02,
+        "rotated": false,
+        "rotationDeg": 180
+      },
+      {
+        "fileName": "L_bagian2.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 185,
+        "sheetIndex": 0,
+        "xCm": 56,
+        "yCm": 0,
+        "wCm": 40.5,
+        "hCm": 58.98,
+        "rotated": false,
+        "rotationDeg": 180
+      },
+      {
+        "fileName": "L_bagian1.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 182,
+        "sheetIndex": 0,
+        "xCm": 0,
+        "yCm": 146.5,
+        "wCm": 20.25,
+        "hCm": 58.98,
+        "rotated": false,
+        "rotationDeg": 0,
+        "clipHalf": "right"
+      },
+      {
+        "fileName": "L_bagian1.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 182,
+        "sheetIndex": 0,
+        "xCm": 89.75,
+        "yCm": 35.5,
+        "wCm": 20.25,
+        "hCm": 58.98,
+        "rotated": false,
+        "rotationDeg": 0,
+        "clipHalf": "left"
+      },
+      {
+        "fileName": "XL_bagian4.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 224,
+        "sheetIndex": 0,
+        "xCm": 20.25,
+        "yCm": 150.25,
+        "wCm": 56,
+        "hCm": 75.02,
+        "rotated": false,
+        "rotationDeg": 0
+      },
+      {
+        "fileName": "XL_bagian3.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 223,
+        "sheetIndex": 0,
+        "xCm": 0,
+        "yCm": 225.5,
+        "wCm": 56,
+        "hCm": 75.02,
+        "rotated": false,
+        "rotationDeg": 180
+      },
+      {
+        "fileName": "L_bagian4.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 107,
+        "sheetIndex": 0,
+        "xCm": 56,
+        "yCm": 225.5,
+        "wCm": 54,
+        "hCm": 72.81,
+        "rotated": false,
+        "rotationDeg": 180
+      },
+      {
+        "fileName": "XL_bagian3.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 223,
+        "sheetIndex": 0,
+        "xCm": 0,
+        "yCm": 300.75,
+        "wCm": 56,
+        "hCm": 75.02,
+        "rotated": false,
+        "rotationDeg": 0
+      },
+      {
+        "fileName": "L_bagian3.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 102,
+        "sheetIndex": 0,
+        "xCm": 56,
+        "yCm": 298.5,
+        "wCm": 54,
+        "hCm": 72.98,
+        "rotated": false,
+        "rotationDeg": 0
+      },
+      {
+        "fileName": "XL_bagian2.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 188,
+        "sheetIndex": 0,
+        "xCm": 0,
+        "yCm": 376,
+        "wCm": 42.5,
+        "hCm": 60.01,
+        "rotated": false,
+        "rotationDeg": 180
+      },
+      {
+        "fileName": "XL_bagian3.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 223,
+        "sheetIndex": 0,
+        "xCm": 42.5,
+        "yCm": 369.75,
+        "wCm": 56,
+        "hCm": 75.02,
+        "rotated": false,
+        "rotationDeg": 180
+      },
+      {
+        "fileName": "XL_bagian1.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 179,
+        "sheetIndex": 0,
+        "xCm": 0,
+        "yCm": 435,
+        "wCm": 21.367,
+        "hCm": 60.01,
+        "rotated": false,
+        "rotationDeg": 0,
+        "clipHalf": "right"
+      },
+      {
+        "fileName": "XL_bagian1.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 179,
+        "sheetIndex": 0,
+        "xCm": 21.25,
+        "yCm": 445,
+        "wCm": 42.5,
+        "hCm": 60.01,
+        "rotated": false,
+        "rotationDeg": 180
+      },
+      {
+        "fileName": "XL_bagian2.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 188,
+        "sheetIndex": 0,
+        "xCm": 63.75,
+        "yCm": 445,
+        "wCm": 42.5,
+        "hCm": 60.01,
+        "rotated": false,
+        "rotationDeg": 0
+      },
+      {
+        "fileName": "XL_bagian1.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 179,
+        "sheetIndex": 0,
+        "xCm": 88.75,
+        "yCm": 501.5,
+        "wCm": 21.367,
+        "hCm": 60.01,
+        "rotated": false,
+        "rotationDeg": 180,
+        "clipHalf": "right"
+      },
+      {
+        "fileName": "XL_bagian1.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 179,
+        "sheetIndex": 0,
+        "xCm": 0,
+        "yCm": 503.75,
+        "wCm": 42.5,
+        "hCm": 60.01,
+        "rotated": false,
+        "rotationDeg": 180
+      },
+      {
+        "fileName": "XL_bagian2.png",
+        "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+        "partId": 188,
+        "sheetIndex": 0,
+        "xCm": 42.5,
+        "yCm": 504,
+        "wCm": 42.5,
+        "hCm": 60.01,
+        "rotated": false,
+        "rotationDeg": 0
+      }
+    ],
+    "isTurbular": true,
+    "efficiencyPercent": 85.7,
+    "totalGelaran": 3,
+    "totalLapis": 6,
+    "totalKainMeter": 16.92,
+    "hasilSet": 24,
+    "cadanganSet": 9,
+    "targetSummary": "XL: 11 · L: 4 (60 bagian)",
+    "batchDetail": "16 pola di meja (PUTIH: 1 glr · BIRU: 2 glr) · Total 24 pcs (+9 cadangan)",
+    "totalGelaranPerWarna": [
+      {
+        "warna": "PUTIH",
+        "jumlahGelaran": 1
+      },
+      {
+        "warna": "BIRU",
+        "jumlahGelaran": 2
+      }
+    ]
+  }
+}

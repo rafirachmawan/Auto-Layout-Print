@@ -1,5 +1,5 @@
 {
-  "idPermintaanPola": "31950cd5-48bb-4963-af85-4e2a567ad935",
+  "idPermintaanPola": "e5c0d4fd-de91-4cf5-a3ce-4feb7ec795d2",
   "lebar": 110,
   "marginX": 0,
   "marginY": 0,
@@ -7,11 +7,12 @@
   "isTurbular": true,
   "pola": [
     {
-      "idDesignPola": "hufdashjfghdjsa323-sadsadsad-KAOS",
+      "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
       "kodePola": "POLA-LONGSLEEVE",
-      "linkDesign": "https://s3.alamjaya.tech/design-cdr/2525f454-de18-4697-8f1f-a3fdf627ccfd-POLA_KAOS_FIX.cdr",
+      "linkDesign": "https://s3.alamjaya.tech/design-cdr/cd5578b1-97ed-43c7-8e22-6d5b74d5823e-904f6f42-7b93-4b6f-ae48-b1c6d033271a-POLA_LONGSLEEVE_FIX.cdr",
       "permintaan": [
         {
+          "idPermintaan": "351ce93d-30ad-40d3-9fae-e616f7d10d33",
           "kodeProduk": "LSP",
           "kategoriSlug": "longsleeve",
           "warna": "PUTIH",
@@ -19,13 +20,15 @@
           "jumlah": 5
         },
         {
-          "kodeProduk": "LSP",
+          "idPermintaan": "0dee7225-16d7-4c4c-ba8c-a2b8c791939c",
+          "kodeProduk": "LSB",
           "kategoriSlug": "longsleeve",
-          "warna": "PUTIH",
+          "warna": "BIRU",
           "ukuran": "XL",
           "jumlah": 6
         },
         {
+          "idPermintaan": "a3067de5-1096-44b2-ab4b-6f4a1319c102",
           "kodeProduk": "LSB",
           "kategoriSlug": "longsleeve",
           "warna": "BIRU",
