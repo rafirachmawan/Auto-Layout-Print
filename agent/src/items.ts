@@ -55,5 +55,6 @@ export function buildPackItem(
     wCm: widthCm,
     hCm: heightCm,
     polygon,
+    alphaMask: mask,
   };
 }

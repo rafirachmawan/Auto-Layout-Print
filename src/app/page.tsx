@@ -17,6 +17,7 @@ import {
   type MarkerBatchStrategy,
   planMarkerLayers,
 } from "@/lib/markerPlanner";
+import { splitDesignItemInHalf } from "@/lib/markerSplit";
 import {
   exportCdrNativeCmyk,
   exportLayoutMetadataJson,
@@ -83,6 +84,7 @@ interface SavedLayoutItem {
   origHCm?: number;
   centerOffsetXCm?: number;
   centerOffsetYCm?: number;
+  clipHalf?: "left" | "right";
 }
 
 interface SavedLayoutPayload {
@@ -95,6 +97,16 @@ interface SavedLayoutPayload {
   totalLengthCm: number;
   totalItemsPlaced: number;
   placedItems: SavedLayoutItem[];
+  isTurbular?: boolean;
+  isTubular?: boolean;
+  efficiencyPercent?: number;
+  totalGelaran?: number;
+  totalLapis?: number;
+  totalKainMeter?: number;
+  hasilSet?: number;
+  cadanganSet?: number;
+  targetSummary?: string;
+  batchDetail?: string;
 }
 
 function extractSavedLayout(raw: unknown): SavedLayoutPayload | null {
@@ -858,18 +870,28 @@ export default function HomePage() {
 
         if (processed.length > 0) {
           let appliedSavedLayout = false;
+          const isMarkerSavedLayout = Boolean(
+            savedLayout &&
+              (savedLayout.totalGelaran !== undefined ||
+                savedLayout.isTurbular !== undefined ||
+                savedLayout.isTubular !== undefined ||
+                savedLayout.placedItems.some((p) => Boolean(p.clipHalf))),
+          );
+
           if (
             savedLayout &&
             savedLayout.placedItems.length > 0 &&
-            savedLayout.placedItems.length ===
-              processed.reduce((sum, item) => sum + item.qty, 0)
+            (isMarkerSavedLayout ||
+              savedLayout.placedItems.length ===
+                processed.reduce((sum, item) => sum + item.qty, 0))
           ) {
             const byName = new Map<string, DesignItem[]>();
             const byPartId = new Map<number, DesignItem[]>();
             const byLinkAndPartId = new Map<string, DesignItem[]>();
             for (const item of processed) {
               const itemLink = linkByItemId.get(item.id);
-              for (let q = 0; q < item.qty; q++) {
+              const repeat = isMarkerSavedLayout ? 1 : item.qty;
+              for (let q = 0; q < repeat; q++) {
                 const list = byName.get(item.fileName) ?? [];
                 list.push(item);
                 byName.set(item.fileName, list);
@@ -893,6 +915,11 @@ export default function HomePage() {
             const usedIds = new Set<string>();
             const counters = new Map<string, number>();
             const mappedPlaced: PlacedItem[] = [];
+            const splitCache = new Map<string, [DesignItem, DesignItem]>();
+            const virtualItemsMap = new Map<string, DesignItem>(
+              processed.map((it) => [it.id, it]),
+            );
+            const splitSourceIds = new Set<string>();
             let allMatched = true;
             let totalArtworkArea = 0;
 
@@ -901,31 +928,47 @@ export default function HomePage() {
               const resolvedLink =
                 sp.linkDesign?.trim() ||
                 (sp.idDesignPola ? designLinkById.get(sp.idDesignPola.trim()) : undefined);
+              const pickFrom = (pool?: DesignItem[]) =>
+                isMarkerSavedLayout
+                  ? pool?.[0]
+                  : pool?.find((cand) => !usedIds.has(cand.id));
+
               if (resolvedLink && sp.partId !== undefined) {
                 const key = `${resolvedLink}|${sp.partId}`;
-                const lpPool = byLinkAndPartId.get(key);
-                matched = lpPool?.find((cand) => !usedIds.has(cand.id));
+                matched = pickFrom(byLinkAndPartId.get(key));
               }
               if (!matched && sp.partId !== undefined) {
-                const pPool = byPartId.get(sp.partId);
-                matched = pPool?.find((cand) => !usedIds.has(cand.id));
+                matched = pickFrom(byPartId.get(sp.partId));
               }
               if (!matched) {
-                const pool = byName.get(sp.fileName);
-                matched = pool?.find((cand) => !usedIds.has(cand.id));
+                matched = pickFrom(byName.get(sp.fileName));
               }
               if (!matched) {
                 allMatched = false;
                 break;
               }
-              usedIds.add(matched.id);
-              const count = (counters.get(matched.id) ?? 0) + 1;
-              counters.set(matched.id, count);
-              totalArtworkArea += matched.targetCm.w * matched.targetCm.h;
+              if (!isMarkerSavedLayout) usedIds.add(matched.id);
+
+              let renderItem = matched;
+              if (sp.clipHalf === "left" || sp.clipHalf === "right") {
+                let halves = splitCache.get(matched.id);
+                if (!halves) {
+                  halves = await splitDesignItemInHalf(matched);
+                  splitCache.set(matched.id, halves);
+                  virtualItemsMap.set(halves[0].id, halves[0]);
+                  virtualItemsMap.set(halves[1].id, halves[1]);
+                }
+                splitSourceIds.add(matched.id);
+                renderItem = sp.clipHalf === "left" ? halves[0] : halves[1];
+              }
+
+              const count = (counters.get(renderItem.id) ?? 0) + 1;
+              counters.set(renderItem.id, count);
+              totalArtworkArea += sp.wCm * sp.hCm;
               mappedPlaced.push({
-                instanceId: `${matched.id}_${count}`,
-                itemId: matched.id,
-                fileName: matched.fileName,
+                instanceId: `${renderItem.id}_${count}`,
+                itemId: renderItem.id,
+                fileName: renderItem.fileName,
                 sheetIndex: sp.sheetIndex ?? 0,
                 xCm: sp.xCm,
                 yCm: sp.yCm,
@@ -945,6 +988,9 @@ export default function HomePage() {
             }
 
             if (allMatched && mappedPlaced.length > 0) {
+              const isTubularSaved = Boolean(
+                savedLayout.isTurbular ?? savedLayout.isTubular ?? false,
+              );
               const nextConfig: GangSheetConfig = {
                 ...config,
                 rollPreset:
@@ -959,6 +1005,11 @@ export default function HomePage() {
                 topBottomMarginCm: savedLayout.topBottomMarginCm,
                 gapCm: savedLayout.gapCm,
                 allowRotation: savedLayout.allowRotation,
+                sparrowRotationMode: isMarkerSavedLayout
+                  ? isTubularSaved
+                    ? "upright"
+                    : "free"
+                  : config.sparrowRotationMode,
               };
               const totalLengthCm = savedLayout.totalLengthCm;
               const totalLengthMeter = Number((totalLengthCm / 100).toFixed(2));
@@ -980,11 +1031,13 @@ export default function HomePage() {
                 totalLengthCm,
                 totalLengthMeter,
                 efficiencyPercent:
-                  totalFilmArea > 0
-                    ? Number(
-                        Math.min(100, (totalArtworkArea / totalFilmArea) * 100).toFixed(1),
-                      )
-                    : 0,
+                  typeof savedLayout.efficiencyPercent === "number"
+                    ? savedLayout.efficiencyPercent
+                    : totalFilmArea > 0
+                      ? Number(
+                          Math.min(100, (totalArtworkArea / totalFilmArea) * 100).toFixed(1),
+                        )
+                      : 0,
                 estimatedPrice: Math.round(
                   totalLengthMeter * (nextConfig.pricePerMeter || 0),
                 ),
@@ -1025,6 +1078,53 @@ export default function HomePage() {
               setItems(processed);
               setResult(savedResult);
               setSettledPackKey(nextPackKey);
+              if (isMarkerSavedLayout) {
+                const stacks = Math.max(1, savedLayout.totalGelaran ?? 1);
+                const fabricLayers =
+                  savedLayout.totalLapis ?? (isTubularSaved ? stacks * 2 : stacks);
+                const totalFabricCm =
+                  typeof savedLayout.totalKainMeter === "number"
+                    ? Number((savedLayout.totalKainMeter * 100).toFixed(2))
+                    : Number((totalLengthCm * stacks).toFixed(2));
+                const importedPlan: MarkerPlan = {
+                  batches: [
+                    {
+                      batchIndex: 0,
+                      stacks,
+                      fabricLayers,
+                      setsPerLayer: Math.max(
+                        1,
+                        Math.round(
+                          (savedLayout.hasilSet ?? stacks) /
+                            Math.max(1, isTubularSaved ? stacks * 2 : stacks),
+                        ),
+                      ),
+                      lengthCm: totalLengthCm,
+                      totalFabricCm,
+                      summaryText:
+                        savedLayout.batchDetail ||
+                        `${mappedPlaced.length} pola di meja`,
+                      splitItems: Array.from(splitSourceIds)
+                        .map((id) => virtualItemsMap.get(id)?.fileName)
+                        .filter((n): n is string => Boolean(n)),
+                      result: savedResult,
+                    },
+                  ],
+                  totalStacks: stacks,
+                  totalFabricLayers: fabricLayers,
+                  tubularMode: isTubularSaved,
+                  totalFabricCm,
+                  baseSummaryText:
+                    savedLayout.targetSummary || `${mappedPlaced.length} pola`,
+                  splitSourceIds: Array.from(splitSourceIds),
+                };
+                setMarkerMode(true);
+                setMarkerTubularMode(isTubularSaved);
+                setMarkerAllowSplit2(isTubularSaved);
+                setMarkerPlan(importedPlan);
+                setMarkerVirtualItems(Array.from(virtualItemsMap.values()));
+                setMarkerBatchIndex(0);
+              }
               appliedSavedLayout = true;
             }
           }
@@ -1798,7 +1898,17 @@ export default function HomePage() {
             markerBatchStrategy={markerBatchStrategy}
             onChangeMarkerBatchStrategy={setMarkerBatchStrategy}
             markerTubularMode={markerTubularMode}
-            onToggleMarkerTubularMode={setMarkerTubularMode}
+            onToggleMarkerTubularMode={(isTubular) => {
+              setMarkerTubularMode(isTubular);
+              setMarkerAllowSplit2(isTubular);
+              handleUpdateConfig({
+                sparrowRotationMode: isTubular ? "upright" : "free",
+                maxSheetLengthCm: 0,
+                sideMarginCm: 0,
+                topBottomMarginCm: 0,
+                gapCm: 0,
+              });
+            }}
             markerMinLengthCm={markerMinLengthCm}
             markerMaxLengthCm={markerMaxLengthCm}
             onChangeMarkerMinLengthCm={setMarkerMinLengthCm}

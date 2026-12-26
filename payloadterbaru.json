@@ -1,0 +1,35 @@
+{
+  "isTurbular": true,
+  "design": [
+    {
+      "idDesignPola": "hufdashjfghdjsa323-sadsadsad",
+      "linkDesign": "https://s3.alamjaya.tech/design-cdr/28a7e25c-a7ef-41ad-8944-951501da26ba-LAYOUT_KAOS.cdr"
+    }
+  ],
+  "rollWidthCm": 180,
+  "sideMarginCm": 0,
+  "topBottomMarginCm": 0,
+  "gapCm": 0,
+  "allowRotation": false,
+  "totalLengthCm": 554.0,
+  "efficiencyPercent": 96.7,
+  "totalGelaran": 5,
+  "totalLapis": 10,
+  "totalKainMeter": 27.7,
+  "totalItemsPlaced": 30,
+  "placedItems": [
+    {
+      "fileName": "M_bagian1.png",
+      "idDesignPola": "hufdashjfghdjsa323-sadsadsad",
+      "partId": 27,
+      "sheetIndex": 0,
+      "xCm": 0,
+      "yCm": 0,
+      "wCm": 25.5,
+      "hCm": 72.0,
+      "rotated": false,
+      "rotationDeg": 0,
+      "clipHalf": "right"
+    }
+  ]
+}

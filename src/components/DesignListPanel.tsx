@@ -1064,16 +1064,16 @@ export function DesignListPanel({
             </label>
           </div>
 
-          {/* Mode Pola Potong Kaos (Kain Sarung) — Pengaturan dikunci otomatis agar simpel untuk operator */}
+          {/* Mode Pola Potong (Tubular / Finish) — Pengaturan dikunci otomatis agar simpel untuk operator */}
           {onToggleMarkerMode && (
             <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 p-2.5 space-y-2">
               <label className="flex cursor-pointer items-center justify-between gap-2">
                 <div>
                   <div className="text-xs font-semibold text-indigo-950">
-                    Mode Pola Potong Kaos (Kain Sarung)
+                    Mode Pola Potong (5–6 m &amp; Tumpukan)
                   </div>
                   <div className="text-[10px] text-indigo-700">
-                    Khusus potong kaos kain sarung — aturan otomatis dikunci
+                    Pilih jenis kain: Tubular (Sarung) atau Finish (Terbuka)
                   </div>
                 </div>
                 <input
@@ -1086,55 +1086,106 @@ export function DesignListPanel({
 
               {markerMode && (
                 <div className="space-y-2 border-t border-indigo-200/70 pt-2">
-                  {/* Ringkasan aturan yang dikunci */}
-                  <div className="flex flex-wrap items-center gap-1 rounded-md border border-indigo-200/80 bg-white/90 px-2 py-1.5 text-[10px] font-medium text-indigo-900">
-                    <Lock className="h-3 w-3 shrink-0 text-indigo-600" />
-                    <span>Terkunci:</span>
-                    <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-indigo-800">
-                      Tegak 0°/180°
-                    </span>
-                    <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-indigo-800">
-                      Kain Sarung 2 Lapis
-                    </span>
-                    <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-indigo-800">
-                      Auto Belah Tepi
-                    </span>
-                    <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-indigo-800">
-                      Wajib 1 Batch (5–6 m)
-                    </span>
+                  {/* Pilihan Jenis Kain: Tubular vs Finish */}
+                  <div className="grid grid-cols-2 gap-1 rounded-md border border-indigo-200 bg-white p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => onToggleMarkerTubularMode?.(true)}
+                      className={`rounded px-2 py-1 font-semibold transition ${
+                        markerTubularMode
+                          ? "bg-indigo-600 text-white shadow-xs"
+                          : "text-slate-600 hover:bg-indigo-50 hover:text-indigo-900"
+                      }`}
+                    >
+                      Kain Tubular (Sarung)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleMarkerTubularMode?.(false)}
+                      className={`rounded px-2 py-1 font-semibold transition ${
+                        !markerTubularMode
+                          ? "bg-indigo-600 text-white shadow-xs"
+                          : "text-slate-600 hover:bg-indigo-50 hover:text-indigo-900"
+                      }`}
+                    >
+                      Kain Finish (Terbuka)
+                    </button>
                   </div>
 
-                  {/* Pilihan cepat lebar kain sarung */}
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="font-medium text-indigo-900">
-                      Lebar Kain Sarung:
-                    </span>
-                    <div className="flex items-center gap-1">
-                      {[108, 120].map((w) => (
-                        <button
-                          key={w}
-                          type="button"
-                          onClick={() =>
-                            onUpdateConfig({
-                              rollPreset: "custom",
-                              rollWidthCm: w,
-                              maxSheetLengthCm: 0,
-                              sideMarginCm: 0,
-                              topBottomMarginCm: 0,
-                              gapCm: 0,
-                            })
-                          }
-                          className={`rounded border px-2 py-0.5 text-[11px] font-semibold transition ${
-                            config.rollWidthCm === w
-                              ? "border-indigo-600 bg-indigo-600 text-white"
-                              : "border-indigo-200 bg-white text-indigo-800 hover:bg-indigo-50"
-                          }`}
-                        >
-                          {w} cm
-                        </button>
-                      ))}
+                  {/* Ringkasan aturan yang dikunci sesuai jenis kain */}
+                  {markerTubularMode ? (
+                    <div className="flex flex-wrap items-center gap-1 rounded-md border border-indigo-200/80 bg-white/90 px-2 py-1.5 text-[10px] font-medium text-indigo-900">
+                      <Lock className="h-3 w-3 shrink-0 text-indigo-600" />
+                      <span>Terkunci:</span>
+                      <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-indigo-800">
+                        Tegak 0°/180°
+                      </span>
+                      <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-indigo-800">
+                        2 Lapis/Gelaran
+                      </span>
+                      <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-indigo-800">
+                        Auto Belah Tepi
+                      </span>
+                      <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-indigo-800">
+                        Wajib 1 Batch (5–6 m)
+                      </span>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-1 rounded-md border border-emerald-200/90 bg-white/90 px-2 py-1.5 text-[10px] font-medium text-emerald-900">
+                      <Lock className="h-3 w-3 shrink-0 text-emerald-600" />
+                      <span>Terkunci:</span>
+                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-emerald-800">
+                        Rotasi Bebas (DTF)
+                      </span>
+                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-emerald-800">
+                        1 Lapis/Gelaran
+                      </span>
+                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-emerald-800">
+                        Tanpa Belah Tepi
+                      </span>
+                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-emerald-800">
+                        Wajib 1 Batch (5–6 m)
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Pilihan cepat lebar kain sarung (khusus Tubular); untuk Finish lebar ikut input Roll / Payload */}
+                  {markerTubularMode ? (
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-medium text-indigo-900">
+                        Lebar Kain Sarung:
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {[108, 120].map((w) => (
+                          <button
+                            key={w}
+                            type="button"
+                            onClick={() =>
+                              onUpdateConfig({
+                                rollPreset: "custom",
+                                rollWidthCm: w,
+                                maxSheetLengthCm: 0,
+                                sideMarginCm: 0,
+                                topBottomMarginCm: 0,
+                                gapCm: 0,
+                              })
+                            }
+                            className={`rounded border px-2 py-0.5 text-[11px] font-semibold transition ${
+                              config.rollWidthCm === w
+                                ? "border-indigo-600 bg-indigo-600 text-white"
+                                : "border-indigo-200 bg-white text-indigo-800 hover:bg-indigo-50"
+                            }`}
+                          >
+                            {w} cm
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded border border-emerald-200/80 bg-emerald-50/60 px-2 py-1 text-[10px] text-emerald-900">
+                      Lebar kain aktif: <strong>{config.rollWidthCm} cm</strong> (mengikuti input <em>Lebar Roll</em> / payload AJT).
+                    </div>
+                  )}
 
                   {/* Cut Order Target cepat per Ukuran */}
                   {items.length > 0 && onBulkUpdateSizeQty && (

@@ -102,9 +102,21 @@ function collectPolaEntries(rawBody: unknown): AjtPolaEntry[] {
         if (!entry || typeof entry !== 'object') continue;
         const e = entry as Record<string, unknown>;
         if (typeof e.linkDesign !== 'string' || !e.linkDesign.trim()) continue;
+        const directSizes = Array.isArray(e.ukuran)
+          ? e.ukuran.map((s) => String(s))
+          : [];
+        const permintaanSizes = Array.isArray(e.permintaan)
+          ? e.permintaan
+              .map((p) =>
+                p && typeof p === 'object' && 'ukuran' in p
+                  ? String((p as { ukuran?: unknown }).ukuran ?? '').trim()
+                  : ''
+              )
+              .filter(Boolean)
+          : [];
         out.push({
           linkDesign: e.linkDesign,
-          ukuran: Array.isArray(e.ukuran) ? e.ukuran.map((s) => String(s)) : [],
+          ukuran: directSizes.length > 0 ? directSizes : permintaanSizes,
           kodeDesign: typeof e.kodeDesign === 'string' ? e.kodeDesign : '',
         });
       }

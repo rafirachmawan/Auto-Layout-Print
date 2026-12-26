@@ -1,12 +1,21 @@
+import type { AlphaMask } from "../../src/types/gangsheet";
+
+export interface AjtPermintaanItem {
+  ukuran: string;
+  jumlah: number;
+}
+
 export interface AjtPolaEntry {
   idDesignPola?: string;
   linkDesign: string;
-  ukuran: string[];
+  ukuran?: string[];
+  permintaan?: AjtPermintaanItem[];
 }
 
 /**
  * Payload resmi dari BE AJT.
  * `lebar` (cm) fleksibel per request; `marginX`/`marginY` dalam cm.
+ * Jika `permintaan` atau `isTurbular`/`isTubular` dikirim, otomatis masuk Mode Pola Potong (5–6 m & tumpukan).
  */
 export interface AjtJobRequest {
   idPermintaanPola?: string;
@@ -16,6 +25,12 @@ export interface AjtJobRequest {
   marginX?: number;
   marginY?: number;
   gapCm?: number;
+  /** True = Kain Tubular (Sarung 2 lapis + belah tepi), False = Kain Finish (Terbuka 1 lapis + rotasi bebas) */
+  isTurbular?: boolean;
+  /** Alias ejaan alternatif untuk isTurbular */
+  isTubular?: boolean;
+  minPanjangCm?: number;
+  maxPanjangCm?: number;
   pola?: AjtPolaEntry[];
   /** Alias lama untuk `pola` */
   designs?: AjtPolaEntry[];
@@ -28,13 +43,24 @@ export interface AjtJobRequest {
   }>;
 }
 
+export interface NormalizedPolaEntry {
+  idDesignPola?: string;
+  linkDesign: string;
+  ukuran: string[];
+  qtyBySize: Record<string, number>;
+}
+
 export interface NormalizedJob {
   idPermintaanPola: string;
   lebar: number;
   marginX: number | null;
   marginY: number | null;
   gapCm: number | null;
-  pola: AjtPolaEntry[];
+  isMarkerMode: boolean;
+  isTurbular: boolean;
+  minPanjangCm: number;
+  maxPanjangCm: number;
+  pola: NormalizedPolaEntry[];
 }
 
 export interface ShapeNode {
@@ -74,10 +100,13 @@ export interface PackItem {
   size: string;
   idDesignPola?: string;
   partId?: number;
+  qty?: number;
   wCm: number;
   hCm: number;
   /** Polygon CCW terpusat (origin = pusat artwork), cm */
   polygon: Array<[number, number]>;
+  /** Alpha mask 256px untuk interlock true-shape Mode Pola Potong Tubular */
+  alphaMask?: AlphaMask;
 }
 
 export interface PackConfig {
@@ -86,6 +115,8 @@ export interface PackConfig {
   topBottomMarginCm: number;
   gapCm: number;
   allowRotation: boolean;
+  /** Override opsional durasi sparrow.exe (detik) untuk probe cepat Kain Finish */
+  timeLimitSec?: number;
 }
 
 export interface SavedDesignRef {
@@ -108,6 +139,8 @@ export interface SavedLayoutItem {
   origHCm?: number;
   centerOffsetXCm?: number;
   centerOffsetYCm?: number;
+  /** Khusus Mode Pola Potong Tubular: belah-2 tepi lipatan kiri/kanan */
+  clipHalf?: "left" | "right";
 }
 
 export interface SavedLayout {
@@ -120,6 +153,16 @@ export interface SavedLayout {
   totalLengthCm: number;
   totalItemsPlaced: number;
   placedItems: SavedLayoutItem[];
+  /** Metadata tambahan khusus Mode Pola Potong (Tubular & Finish) */
+  isTurbular?: boolean;
+  efficiencyPercent?: number;
+  totalGelaran?: number;
+  totalLapis?: number;
+  totalKainMeter?: number;
+  hasilSet?: number;
+  cadanganSet?: number;
+  targetSummary?: string;
+  batchDetail?: string;
 }
 
 export interface PackOutcome {

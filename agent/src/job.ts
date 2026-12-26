@@ -4,11 +4,13 @@ import { ensureCdr, linkHash, readTree, renderParts, resolveContainers } from ".
 import { AgentError } from "./errors";
 import { buildPackItem } from "./items";
 import { log } from "./logger";
+import { packAgentMarker } from "./marker";
 import { packWithSparrow } from "./sparrow";
 import type {
   AjtJobRequest,
   AjtPolaEntry,
   NormalizedJob,
+  NormalizedPolaEntry,
   PackItem,
   SavedDesignRef,
   SavedLayout,
@@ -82,21 +84,44 @@ export function normalizeJob(raw: AjtJobRequest): NormalizedJob {
     throw new AgentError("INVALID_PAYLOAD", "Field 'pola' kosong atau tidak ada linkDesign.");
   }
 
-  const normalizedPola: AjtPolaEntry[] = [];
+  const hasTurbularFlag =
+    raw.isTurbular !== undefined || raw.isTubular !== undefined;
+  let hasPermintaan = false;
+
+  const normalizedPola: NormalizedPolaEntry[] = [];
   for (const entry of pola) {
     const linkDesign = typeof entry.linkDesign === "string" ? entry.linkDesign.trim() : "";
     if (!linkDesign) {
       throw new AgentError("INVALID_PAYLOAD", "Setiap entry 'pola' wajib memiliki 'linkDesign'.");
     }
-    const sizes = Array.isArray(entry.ukuran)
-      ? entry.ukuran
-          .map((size) => normalizeSize(String(size)))
-          .filter((size) => size.length > 0)
-      : [];
+
+    const qtyBySize: Record<string, number> = {};
+    const sizes: string[] = [];
+
+    if (Array.isArray(entry.permintaan) && entry.permintaan.length > 0) {
+      hasPermintaan = true;
+      for (const perm of entry.permintaan) {
+        const sz = normalizeSize(String(perm?.ukuran ?? ""));
+        const qty = toNumber(perm?.jumlah);
+        if (!sz || qty === null || qty <= 0) continue;
+        if (!sizes.includes(sz)) sizes.push(sz);
+        qtyBySize[sz] = (qtyBySize[sz] ?? 0) + Math.round(qty);
+      }
+    }
+
+    if (sizes.length === 0 && Array.isArray(entry.ukuran)) {
+      for (const rawSz of entry.ukuran) {
+        const sz = normalizeSize(String(rawSz));
+        if (!sz) continue;
+        if (!sizes.includes(sz)) sizes.push(sz);
+        qtyBySize[sz] = (qtyBySize[sz] ?? 0) + 1;
+      }
+    }
+
     if (sizes.length === 0) {
       throw new AgentError(
         "INVALID_PAYLOAD",
-        `Entry 'pola' ${linkDesign} tidak memiliki 'ukuran'.`,
+        `Entry 'pola' ${linkDesign} tidak memiliki 'ukuran' maupun 'permintaan'.`,
       );
     }
     const idDesignPola =
@@ -106,16 +131,33 @@ export function normalizeJob(raw: AjtJobRequest): NormalizedJob {
     normalizedPola.push({
       ...(idDesignPola ? { idDesignPola } : {}),
       linkDesign,
-      ukuran: [...new Set(sizes)],
+      ukuran: sizes,
+      qtyBySize,
     });
   }
+
+  const isMarkerMode = hasPermintaan || hasTurbularFlag;
+  const isTurbular = Boolean(raw.isTurbular ?? raw.isTubular ?? true);
+  const minPanjangCm = Math.max(100, toNumber(raw.minPanjangCm) ?? 500);
+  const maxPanjangCm = Math.max(minPanjangCm + 10, toNumber(raw.maxPanjangCm) ?? 600);
 
   const idPermintaanPola =
     typeof raw.idPermintaanPola === "string" && raw.idPermintaanPola.trim()
       ? raw.idPermintaanPola.trim()
       : `local_${Date.now()}`;
 
-  return { idPermintaanPola, lebar, marginX, marginY, gapCm, pola: normalizedPola };
+  return {
+    idPermintaanPola,
+    lebar,
+    marginX,
+    marginY,
+    gapCm,
+    isMarkerMode,
+    isTurbular,
+    minPanjangCm,
+    maxPanjangCm,
+    pola: normalizedPola,
+  };
 }
 
 export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
@@ -165,7 +207,11 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
     for (const part of parts) {
       const next = (counterBySize.get(part.size) ?? 0) + 1;
       counterBySize.set(part.size, next);
-      items.push(buildPackItem(part, next, idDesignPola));
+      const packItem = buildPackItem(part, next, idDesignPola);
+      if (job.isMarkerMode) {
+        packItem.qty = Math.max(1, entry.qtyBySize[part.size] ?? 1);
+      }
+      items.push(packItem);
     }
 
     log.info("Bagian siap di-layout", {
@@ -179,13 +225,29 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
     throw new AgentError("EMPTY_PARTS", "Tidak ada bagian yang bisa di-layout.");
   }
 
-  const outcome = await packWithSparrow(items, {
-    rollWidthCm: job.lebar,
-    sideMarginCm,
-    topBottomMarginCm,
-    gapCm,
-    allowRotation: config.allowRotation,
-  });
+  const outcome = job.isMarkerMode
+    ? await packAgentMarker(
+        items,
+        {
+          rollWidthCm: job.lebar,
+          sideMarginCm,
+          topBottomMarginCm,
+          gapCm: job.isTurbular ? 0 : gapCm,
+          allowRotation: !job.isTurbular,
+        },
+        {
+          isTurbular: job.isTurbular,
+          minLengthCm: job.minPanjangCm,
+          maxLengthCm: job.maxPanjangCm,
+        },
+      )
+    : await packWithSparrow(items, {
+        rollWidthCm: job.lebar,
+        sideMarginCm,
+        topBottomMarginCm,
+        gapCm,
+        allowRotation: config.allowRotation,
+      });
 
   const exactLengthCm = outcome.totalLengthCm;
   // Samakan dengan tampilan print: 1 desimal (print menampilkan `toFixed(1)`).

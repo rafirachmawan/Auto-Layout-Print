@@ -87,16 +87,21 @@ export async function packWithSparrow(
     throw new AgentError("EMPTY_PARTS", "Tidak ada bagian yang bisa di-layout.");
   }
 
-  const totalPieces = validItems.length;
+  const totalPieces = validItems.reduce(
+    (sum, it) => sum + Math.max(1, it.qty ?? 1),
+    0,
+  );
   const timeLimitSec = clamp(
     Math.round(
-      config.sparrowTimeSec > 0
-        ? config.sparrowTimeSec
-        : totalPieces <= 40
-          ? 15
-          : 20,
+      packConfig.timeLimitSec && packConfig.timeLimitSec > 0
+        ? packConfig.timeLimitSec
+        : config.sparrowTimeSec > 0
+          ? config.sparrowTimeSec
+          : totalPieces <= 40
+            ? 15
+            : 20,
     ),
-    5,
+    3,
     60,
   );
 
@@ -111,7 +116,7 @@ export async function packWithSparrow(
       strip_height: printableW,
       items: validItems.map((item, idx) => ({
         id: idx,
-        demand: 1,
+        demand: Math.max(1, item.qty ?? 1),
         orientation: {
           rotation: packConfig.allowRotation
             ? { mode: "continuous" }

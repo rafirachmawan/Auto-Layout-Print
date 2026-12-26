@@ -871,7 +871,7 @@ export async function exportPreviewOverviewPng(
 
     const titleW = ctx.measureText(titleText).width;
     const badgeX = padX + titleW + 14;
-    const badgeText = `${markerSummary.batchLabel}  •  POLA POTONG KAOS${markerSummary.tubularMode ? ' (KAIN SARUNG)' : ''}`;
+    const badgeText = `${markerSummary.batchLabel}  •  POLA POTONG (${markerSummary.tubularMode ? 'KAIN TUBULAR' : 'KAIN FINISH'})`;
     ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
     const badgeW = ctx.measureText(badgeText).width + 18;
     ctx.fillStyle = '#4f46e5';

@@ -59,6 +59,7 @@ async function packByItemQty(
   config: GangSheetConfig,
   timeLimitSec: number,
   overrideRollWidthCm?: number,
+  rotationMode: "upright" | "free" = "upright",
 ): Promise<PackingResult> {
   const packPayloadItems: Array<{
     id: string;
@@ -116,7 +117,7 @@ async function packByItemQty(
     sideMarginCm: overrideRollWidthCm !== undefined ? 0 : config.sideMarginCm,
     maxSheetLengthCm: 0,
     allowRotation: true,
-    sparrowRotationMode: "upright",
+    sparrowRotationMode: rotationMode,
   };
 
   const res = await fetch("/api/pack-sparrow", {
@@ -325,6 +326,165 @@ export async function planMarkerLayers(
     }
     return m;
   };
+
+  // =========================================================================
+  // JALUR KHUSUS KAIN FINISH (Terbuka / 1 lapis per gelaran, rotasi BEBAS seperti DTF,
+  // tanpa belah-2 tepi, tetap cari 5–6 meter + Wajib 1 Batch + hitung tumpukan lapis!)
+  // =========================================================================
+  if (!tubularMode) {
+    const estK = Math.max(
+      1,
+      Math.min(
+        activeGcd,
+        Math.round((printableW * targetMidCm * 0.84) / Math.max(1, unitArea)),
+      ),
+    );
+    const finishProbeCache = new Map<number, PackingResult>();
+    const probeFinish = async (k: number): Promise<PackingResult> => {
+      const clamped = Math.max(1, Math.min(activeGcd, k));
+      const hit = finishProbeCache.get(clamped);
+      if (hit) return hit;
+      onProgress?.(
+        `Kain Finish: menguji ${clamped} set/lapis (rotasi bebas, lebar ${config.rollWidthCm} cm)...`,
+      );
+      const res = await packByItemQty(
+        enabledItems,
+        makeKMap(clamped),
+        config,
+        5,
+        undefined,
+        "free",
+      );
+      finishProbeCache.set(clamped, res);
+      return res;
+    };
+
+    // Cari k yang tepat masuk [minLengthCm, maxLengthCm] (maks 4 probe cepat 5 detik)
+    let curK = estK;
+    for (let step = 0; step < 4; step++) {
+      const res = await probeFinish(curK);
+      if (
+        res.unplacedItemIds.length === 0 &&
+        res.totalLengthCm >= minLengthCm &&
+        res.totalLengthCm <= maxLengthCm
+      ) {
+        break;
+      }
+      if (res.totalLengthCm < minLengthCm) {
+        if (curK >= activeGcd) break;
+        const nextK = Math.min(
+          activeGcd,
+          Math.max(
+            curK + 1,
+            Math.round((targetMidCm / Math.max(1, res.totalLengthCm)) * curK),
+          ),
+        );
+        if (finishProbeCache.has(nextK)) break;
+        curK = nextK;
+      } else {
+        if (curK <= 1) break;
+        const nextK = Math.max(
+          1,
+          Math.min(
+            curK - 1,
+            Math.floor((maxLengthCm / Math.max(1, res.totalLengthCm)) * curK),
+          ),
+        );
+        if (finishProbeCache.has(nextK)) break;
+        curK = nextK;
+      }
+    }
+
+    const validFinish = Array.from(finishProbeCache.entries()).filter(
+      ([, r]) => r.unplacedItemIds.length === 0,
+    );
+    const inRangeFinish = validFinish.filter(
+      ([, r]) =>
+        r.totalLengthCm >= minLengthCm && r.totalLengthCm <= maxLengthCm,
+    );
+
+    let chosenFinishK = 1;
+    if (inRangeFinish.length > 0) {
+      inRangeFinish.sort((a, b) => {
+        const extraA = Math.ceil(activeGcd / a[0]) * a[0] - activeGcd;
+        const extraB = Math.ceil(activeGcd / b[0]) * b[0] - activeGcd;
+        return (
+          b[1].efficiencyPercent - a[1].efficiencyPercent ||
+          extraA - extraB ||
+          b[0] - a[0]
+        );
+      });
+      chosenFinishK = inRangeFinish[0][0];
+    } else {
+      const underMax = validFinish.filter(
+        ([, r]) => r.totalLengthCm <= maxLengthCm,
+      );
+      if (underMax.length > 0) {
+        underMax.sort((a, b) => b[1].totalLengthCm - a[1].totalLengthCm);
+        chosenFinishK = underMax[0][0];
+      } else if (validFinish.length > 0) {
+        validFinish.sort((a, b) => a[1].totalLengthCm - b[1].totalLengthCm);
+        chosenFinishK = validFinish[0][0];
+      }
+    }
+
+    onProgress?.(
+      `Kain Finish: menyusun final optimal ${chosenFinishK} set/lapis (rotasi bebas)...`,
+    );
+    const finalFinishMap = makeKMap(chosenFinishK);
+    const finalFinishRes = await packByItemQty(
+      enabledItems,
+      finalFinishMap,
+      config,
+      12,
+      undefined,
+      "free",
+    );
+
+    const stacks = Math.max(1, Math.ceil(activeGcd / chosenFinishK));
+    const producedSets = stacks * chosenFinishK;
+    const extraSets = Math.max(0, producedSets - activeGcd);
+    const extraNote =
+      extraSets > 0
+        ? ` · Total ${producedSets} set (+${extraSets} cadangan)`
+        : " · 0 lebih (pas)";
+
+    const totalOrderPartsFinish = enabledItems.reduce((s, it) => s + it.qty, 0);
+    const targetSetGcdFinish = computeGcd(enabledItems.map((it) => it.qty));
+    const allEqualQtyFinish = enabledItems.every(
+      (it) => it.qty === targetSetGcdFinish,
+    );
+    const finishBaseSummary = allEqualQtyFinish
+      ? `${targetSetGcdFinish} set (${totalOrderPartsFinish} bagian)`
+      : `${totalOrderPartsFinish} bagian total`;
+
+    const finishBatch: MarkerBatch = {
+      batchIndex: 0,
+      stacks,
+      fabricLayers: stacks,
+      setsPerLayer: chosenFinishK,
+      lengthCm: finalFinishRes.totalLengthCm,
+      totalFabricCm: Number(
+        (finalFinishRes.totalLengthCm * stacks).toFixed(2),
+      ),
+      summaryText: `${summarizeLayerQty(enabledItems, finalFinishMap, false)}${extraNote}`,
+      splitItems: [],
+      result: finalFinishRes,
+    };
+
+    return {
+      plan: {
+        batches: [finishBatch],
+        totalStacks: stacks,
+        totalFabricLayers: stacks,
+        tubularMode: false,
+        totalFabricCm: finishBatch.totalFabricCm,
+        baseSummaryText: finishBaseSummary,
+        splitSourceIds: [],
+      },
+      virtualItems: Array.from(virtualMap.values()),
+    };
+  }
 
   // Tahap 1: Cari k (set per gelaran) yang masuk 500-600 cm secara instan (< 0.5 detik!)
   onProgress?.(
