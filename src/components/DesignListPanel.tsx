@@ -1112,6 +1112,34 @@ export function DesignListPanel({
                     </button>
                   </div>
 
+                  {/* Pilihan Mode Tumpukan (khusus Kain Tubular): Seragam vs Gelar Bertingkat (Zona) */}
+                  {markerTubularMode && (
+                    <div className="grid grid-cols-2 gap-1 rounded-md border border-amber-200 bg-white p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => onChangeMarkerBatchStrategy?.("single_batch")}
+                        className={`rounded px-2 py-1 font-semibold transition ${
+                          markerBatchStrategy !== "stepped_zones"
+                            ? "bg-indigo-600 text-white shadow-xs"
+                            : "text-slate-600 hover:bg-indigo-50 hover:text-indigo-900"
+                        }`}
+                      >
+                        Tumpukan Seragam
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeMarkerBatchStrategy?.("stepped_zones")}
+                        className={`rounded px-2 py-1 font-semibold transition ${
+                          markerBatchStrategy === "stepped_zones"
+                            ? "bg-amber-600 text-white shadow-xs"
+                            : "text-slate-600 hover:bg-amber-50 hover:text-amber-900"
+                        }`}
+                      >
+                        Gelar Bertingkat (Zona)
+                      </button>
+                    </div>
+                  )}
+
                   {/* Ringkasan aturan yang dikunci sesuai jenis kain */}
                   {markerTubularMode ? (
                     <div className="flex flex-wrap items-center gap-1 rounded-md border border-indigo-200/80 bg-white/90 px-2 py-1.5 text-[10px] font-medium text-indigo-900">
@@ -1127,7 +1155,9 @@ export function DesignListPanel({
                         Auto Belah Tepi
                       </span>
                       <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-indigo-800">
-                        Wajib 1 Batch (5–6 m)
+                        {markerBatchStrategy === "stepped_zones"
+                          ? "Zona Bertingkat (5–6 m)"
+                          : "Wajib 1 Batch (5–6 m)"}
                       </span>
                     </div>
                   ) : (
@@ -1294,6 +1324,98 @@ export function DesignListPanel({
                               <div className="text-[10px] text-slate-600">
                                 Isi 1 gelaran: {b.summaryText}
                               </div>
+                              {b.productionReport && (
+                                <div className="mt-1.5 grid grid-cols-3 gap-1 rounded border border-indigo-200 bg-indigo-50/70 p-1.5 text-[10px]">
+                                  <div>
+                                    <div className="text-[9px] font-semibold uppercase text-indigo-700">
+                                      Pcs Jadi
+                                    </div>
+                                    <div className="font-bold text-indigo-950">
+                                      {b.productionReport.pcsJadi} pcs
+                                    </div>
+                                    <div className="text-[9px] text-slate-600">
+                                      {b.productionReport.pcsPerSize.join(" · ")}
+                                    </div>
+                                  </div>
+                                  <div>
+                                    <div className="text-[9px] font-semibold uppercase text-emerald-700">
+                                      Bagian Jadi
+                                    </div>
+                                    <div className="font-bold text-emerald-950">
+                                      {b.productionReport.bagianJadi} bagian
+                                    </div>
+                                    <div className="text-[9px] text-slate-600">
+                                      Target: {b.productionReport.targetBagian}
+                                    </div>
+                                  </div>
+                                  <div>
+                                    <div className="text-[9px] font-semibold uppercase text-amber-700">
+                                      Sisa (Bagian)
+                                    </div>
+                                    <div
+                                      className={`font-bold ${
+                                        b.productionReport.sisaBagian > 0
+                                          ? "text-amber-800"
+                                          : "text-emerald-700"
+                                      }`}
+                                    >
+                                      {b.productionReport.sisaBagian > 0
+                                        ? `+${b.productionReport.sisaBagian} bagian`
+                                        : "0 (pas)"}
+                                    </div>
+                                    {b.productionReport.sisaDetail.length > 0 && (
+                                      <div className="text-[9px] leading-tight text-amber-900">
+                                        {b.productionReport.sisaDetail.join(", ")}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                              {b.zones && b.zones.length > 0 && (
+                                <div className="mt-1.5 space-y-1 border-t border-indigo-200/70 pt-1.5">
+                                  <div className="text-[10px] font-semibold text-amber-800">
+                                    Rincian Zona (Terbanyak → Terkecil):
+                                  </div>
+                                  {b.zones.map((z) => (
+                                    <div
+                                      key={z.zoneIndex}
+                                      className="rounded border border-amber-200/80 bg-amber-50/70 px-1.5 py-1 text-[10px]"
+                                    >
+                                      <div className="flex items-center justify-between font-semibold text-amber-950">
+                                        <span>
+                                          Zona {z.zoneIndex}: {z.label}
+                                        </span>
+                                        <span className="text-amber-700">
+                                          {z.stacks} gelaran ({z.fabricLayers} lapis)
+                                        </span>
+                                      </div>
+                                      <div className="flex items-center justify-between text-slate-600">
+                                        <span>
+                                          {z.yStartCm.toFixed(0)}–{z.yEndCm.toFixed(0)} cm ({z.lengthCm.toFixed(1)} cm)
+                                        </span>
+                                        <span className="font-semibold text-emerald-700">
+                                          {z.efficiencyPercent.toFixed(1)}%
+                                        </span>
+                                      </div>
+                                      <div className="text-[9.5px] text-slate-500">
+                                        {z.detailText} · Kain {(z.zoneFabricCm / 100).toFixed(2)} m
+                                      </div>
+                                    </div>
+                                  ))}
+                                  {b.spreadingSteps && b.spreadingSteps.length > 0 && (
+                                    <div className="rounded border border-emerald-200 bg-emerald-50/70 px-1.5 py-1 text-[10px] text-emerald-950">
+                                      <div className="font-semibold text-emerald-800">
+                                        Panduan Gelar Tangga (Meja Potong):
+                                      </div>
+                                      <ol className="mt-0.5 list-decimal space-y-0.5 pl-3.5 text-[9.5px]">
+                                        {b.spreadingSteps.map((step, sIdx) => (
+                                          <li key={sIdx}>{step}</li>
+                                        ))}
+                                      </ol>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                             </button>
                           );
                         })}

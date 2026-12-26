@@ -1827,12 +1827,15 @@ export default function HomePage() {
     );
     const pasMatch = activeMarkerBatch.summaryText.match(/0\s+lebih\s*\(pas\)/i);
     const mult = markerPlan.tubularMode ? 2 : 1;
+    const prodRep = activeMarkerBatch.productionReport;
     const batchProduced = activeMarkerBatch.stacks * activeMarkerBatch.setsPerLayer * mult;
-    const producedSummary = totalMatch
-      ? totalMatch[0].replace(/^Total\s+/i, "")
-      : pasMatch
-        ? `${batchProduced} set (0 lebih)`
-        : `${batchProduced} set (0 lebih)`;
+    const producedSummary = prodRep
+      ? `${prodRep.pcsJadi} pcs · ${prodRep.bagianJadi} bagian (${prodRep.sisaBagian > 0 ? `+${prodRep.sisaBagian} sisa` : "0 sisa"})`
+      : totalMatch
+        ? totalMatch[0].replace(/^Total\s+/i, "")
+        : pasMatch
+          ? `${batchProduced} set (0 lebih)`
+          : `${batchProduced} set (0 lebih)`;
     return {
       batchLabel: `Batch ${activeMarkerBatch.batchIndex + 1}/${markerPlan.batches.length}`,
       stacks: activeMarkerBatch.stacks,
@@ -1962,6 +1965,9 @@ export default function HomePage() {
             onToggleMarkerTubularMode={(isTubular) => {
               setMarkerTubularMode(isTubular);
               setMarkerAllowSplit2(isTubular);
+              if (!isTubular && markerBatchStrategy === "stepped_zones") {
+                setMarkerBatchStrategy("single_batch");
+              }
               handleUpdateConfig({
                 sparrowRotationMode: isTubular ? "upright" : "free",
                 maxSheetLengthCm: 0,
@@ -1991,6 +1997,8 @@ export default function HomePage() {
             config={config}
             result={displayResult}
             markerSummary={activeMarkerSummary}
+            markerZones={activeMarkerBatch?.zones}
+            markerSpreadingSteps={activeMarkerBatch?.spreadingSteps}
             isLoading={isProcessingFiles || isPlanningMarker || (!markerMode && isPacking)}
             loadingText={
               isProcessingFiles

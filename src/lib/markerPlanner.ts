@@ -1,5 +1,6 @@
 import { splitDesignItemInHalf } from "@/lib/markerSplit";
 import { extractSimplePolygonCm } from "@/lib/polygonContour";
+import { planSteppedZonesTubular } from "@/lib/steppedZonePlanner";
 import { compactTubularTrueShape } from "@/lib/tubularCompactor";
 import { type FoldPair, packTubularRowBlocks } from "@/lib/tubularRowPacker";
 import type {
@@ -144,7 +145,11 @@ async function packByItemQty(
   return data.result;
 }
 
-export type MarkerBatchStrategy = "single_batch" | "free_part_mix" | "exact_sets";
+export type MarkerBatchStrategy =
+  | "single_batch"
+  | "stepped_zones"
+  | "free_part_mix"
+  | "exact_sets";
 
 export interface PlanMarkerOptions {
   minLengthCm: number;
@@ -482,6 +487,39 @@ export async function planMarkerLayers(
         baseSummaryText: finishBaseSummary,
         splitSourceIds: [],
       },
+      virtualItems: Array.from(virtualMap.values()),
+    };
+  }
+
+  // =========================================================================
+  // JALUR KHUSUS GELAR BERTINGKAT / ZONA (Stepped-Lay Tubular 5–6 m)
+  // Zona diurutkan dari gelaran TERBANYAK -> TERKECIL, 100% terpisah dari mode lain!
+  // =========================================================================
+  if (resolvedStrategy === "stepped_zones" && tubularMode) {
+    const { plan, usedFoldIds } = await planSteppedZonesTubular(
+      enabledItems,
+      foldPairs,
+      allLookupItemsById,
+      config,
+      {
+        minLengthCm,
+        maxLengthCm,
+        allowSplit2,
+        tubularMode,
+        onProgress,
+      },
+    );
+    for (const [sourceId, pair] of foldPairs.entries()) {
+      if (usedFoldIds.has(sourceId)) {
+        virtualMap.set(pair.leftHalf.id, pair.leftHalf);
+        virtualMap.set(pair.rightHalf.id, pair.rightHalf);
+      } else {
+        URL.revokeObjectURL(pair.leftHalf.objectUrl);
+        URL.revokeObjectURL(pair.rightHalf.objectUrl);
+      }
+    }
+    return {
+      plan,
       virtualItems: Array.from(virtualMap.values()),
     };
   }

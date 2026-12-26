@@ -216,6 +216,45 @@ export interface PackingResult {
   computeTimeMs: number;
 }
 
+export interface MarkerZone {
+  zoneIndex: number;
+  /** Label ringkas isi zona (mis. "Badan XL + L", "Lengan") */
+  label: string;
+  /** Kategori zona */
+  category: "body" | "sleeve" | "mixed";
+  /** Posisi awal Y zona pada marker (cm) */
+  yStartCm: number;
+  /** Posisi akhir Y zona pada marker (cm) */
+  yEndCm: number;
+  /** Panjang zona (cm) */
+  lengthCm: number;
+  /** Jumlah gelaran khusus zona ini (diurutkan terbanyak -> terkecil) */
+  stacks: number;
+  /** Jumlah lapis kain fisik zona ini (stacks * 2 untuk kain sarung) */
+  fabricLayers: number;
+  /** Efisiensi area khusus di dalam zona ini (%) */
+  efficiencyPercent: number;
+  /** Total pemakaian kain zona ini = lengthCm * stacks (cm) */
+  zoneFabricCm: number;
+  /** Ringkasan jumlah pola di meja & hasil jadi zona ini */
+  detailText: string;
+}
+
+export interface MarkerProductionReport {
+  /** Jumlah kaos/set utuh yang jadi */
+  pcsJadi: number;
+  /** Rincian pcs jadi per ukuran (mis. ["M: 20", "XL: 40", "L: 60"]) */
+  pcsPerSize: string[];
+  /** Total lembar bagian yang terpotong (target + sisa) */
+  bagianJadi: number;
+  /** Total lembar bagian sesuai target order */
+  targetBagian: number;
+  /** Total lembar bagian sisa / cadangan (bagianJadi - targetBagian) */
+  sisaBagian: number;
+  /** Rincian sisa bagian per ukuran & kategori (mis. ["L Lengan: +40 bagian", "XL Lengan: +20 bagian"]) */
+  sisaDetail: string[];
+}
+
 export interface MarkerBatch {
   batchIndex: number;
   /** Jumlah gelaran (kain sarung: 1 gelaran = 2 lapis kain) */
@@ -226,12 +265,18 @@ export interface MarkerBatch {
   setsPerLayer: number;
   /** Panjang 1 lapis marker (cm), target 500-600 cm */
   lengthCm: number;
-  /** Total kain batch ini = lengthCm * stacks */
+  /** Total kain batch ini = lengthCm * stacks (atau sum(zoneFabricCm) jika mode zona bertingkat) */
   totalFabricCm: number;
   /** Ringkasan isi per lapis */
   summaryText: string;
   /** Daftar nama item yang dibelah 2 (jika ada) */
   splitItems: string[];
+  /** Daftar zona bertingkat (hanya terisi pada mode Gelar Bertingkat / Stepped Zones) */
+  zones?: MarkerZone[];
+  /** Panduan langkah gelar tangga untuk tukang gelar di lapangan */
+  spreadingSteps?: string[];
+  /** Laporan produksi rinci: jumlah pcs jadi, bagian jadi, dan sisa bagian */
+  productionReport?: MarkerProductionReport;
   /** Hasil layout untuk preview & export batch ini */
   result: PackingResult;
 }

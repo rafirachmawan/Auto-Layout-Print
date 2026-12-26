@@ -62,6 +62,8 @@ interface BuildOptions {
   preferWidestOrphan?: boolean;
   /** Jika true, prioritaskan badan yatim (> W/2 tanpa pasangan badan) mengambil lengan untuk flankFoldStack/sideStack sebelum baris lengan murni menghabiskannya */
   prioritizeOrphanFlank?: boolean;
+  /** Jika true, prioritaskan 1 baris badan seukuran (tinggi & lebar setara) agar selang-seling belah-tepi <-> utuh rata 100% */
+  preferSameSizeBodyRows?: boolean;
 }
 
 const GRID_CELLS_PER_CM = 4; // 0.25 cm per cell -> presisi tinggi & sangat cepat
@@ -387,7 +389,15 @@ function pickBestRowAction(
             [a.id, ka],
             [b.id, kb],
           ]),
-          score: scoreRow(usedW, printableW, minH, maxH, sameCat, false, 0),
+          score:
+            scoreRow(usedW, printableW, minH, maxH, sameCat, false, 0) +
+            (opts.preferSameSizeBodyRows &&
+            catA === "body" &&
+            catB === "body" &&
+            Math.abs(a.targetCm.w - b.targetCm.w) <= 1.5 &&
+            Math.abs(a.targetCm.h - b.targetCm.h) <= 1.5
+              ? 0.16
+              : 0),
         });
       }
     }
@@ -682,6 +692,119 @@ function pickBestRowAction(
               opts.foldPreferenceBonus,
             ),
           });
+        }
+      }
+
+      // 4c) Lintas-item 2.5 lengan selang-seling kiri-kanan (persis pola blok lengan rapat):
+      // Mengizinkan 4 lengan dari item berbeda (mis. lengan kiri qty=1 + lengan kanan qty=1 + ukuran lain)
+      // mengisi 2 baris berpasangan: [½ fItem KIRI + 2 lengan] & [2 lengan + ½ fItem KANAN]!
+      if (catF === "sleeve") {
+        const pool: DesignItem[] = [];
+        const sleeveCandidates = avail
+          .filter((it) => {
+            if (classifyPart(it) !== "sleeve") return false;
+            const minH = Math.min(fItem.targetCm.h, it.targetCm.h);
+            const maxH = Math.max(fItem.targetCm.h, it.targetCm.h);
+            return minH / maxH >= strictHeightRatio;
+          })
+          .sort((a, b) => b.targetCm.w - a.targetCm.w || b.targetCm.h - a.targetCm.h);
+
+        for (const it of sleeveCandidates) {
+          const availQ = (rem.get(it.id) ?? 0) - (it.id === fItem.id ? 1 : 0);
+          for (let c = 0; c < Math.min(availQ, 4); c++) {
+            pool.push(it);
+          }
+        }
+
+        if (pool.length >= 4) {
+          const pickRowMid = (available: DesignItem[]): DesignItem[] => {
+            const chosen: DesignItem[] = [];
+            let curW = 0;
+            for (let idx = 0; idx < available.length; ) {
+              const cand = available[idx];
+              const nextW =
+                chosen.length === 0 ? cand.targetCm.w : curW + gap + cand.targetCm.w;
+              if (nextW <= corridorW + eps) {
+                chosen.push(cand);
+                curW = nextW;
+                available.splice(idx, 1);
+              } else {
+                idx++;
+              }
+            }
+            return chosen;
+          };
+
+          const remPool = [...pool];
+          const row1Mid = pickRowMid(remPool);
+          const row2Mid = pickRowMid(remPool);
+
+          if (row1Mid.length >= 2 && row2Mid.length >= 2) {
+            const usedW1 =
+              hw +
+              row1Mid.reduce((s, it) => s + it.targetCm.w, 0) +
+              row1Mid.length * gap;
+            const usedW2 =
+              hw +
+              row2Mid.reduce((s, it) => s + it.targetCm.w, 0) +
+              row2Mid.length * gap;
+            const allParts = [fItem, ...row1Mid, ...row2Mid];
+            const minH = Math.min(...allParts.map((it) => it.targetCm.h));
+            const maxH = Math.max(...allParts.map((it) => it.targetCm.h));
+            const avgUsedW = (usedW1 + usedW2) * 0.5;
+
+            const consume = new Map<string, number>();
+            addConsume(consume, fItem.id, 1);
+            for (const it of row1Mid) addConsume(consume, it.id, 1);
+            for (const it of row2Mid) addConsume(consume, it.id, 1);
+
+            const gk = `sleeve_F1X_${fItem.id}_${row1Mid[0].id}_${row2Mid[0].id}`;
+            consider({
+              rows: [
+                {
+                  singleFold: { pair, side: "left", isSecondOfPair: false },
+                  middle: row1Mid,
+                  usedWidthCm: usedW1,
+                  maxHeightCm: Math.max(
+                    fItem.targetCm.h,
+                    ...row1Mid.map((it) => it.targetCm.h),
+                  ),
+                  minHeightCm: Math.min(
+                    fItem.targetCm.h,
+                    ...row1Mid.map((it) => it.targetCm.h),
+                  ),
+                  category: "sleeve",
+                  groupKey: gk,
+                },
+                {
+                  singleFold: { pair, side: "right", isSecondOfPair: true },
+                  middle: row2Mid,
+                  usedWidthCm: usedW2,
+                  maxHeightCm: Math.max(
+                    fItem.targetCm.h,
+                    ...row2Mid.map((it) => it.targetCm.h),
+                  ),
+                  minHeightCm: Math.min(
+                    fItem.targetCm.h,
+                    ...row2Mid.map((it) => it.targetCm.h),
+                  ),
+                  category: "sleeve",
+                  groupKey: gk,
+                },
+              ],
+              consume,
+              score:
+                scoreRow(
+                  avgUsedW,
+                  printableW,
+                  minH,
+                  maxH,
+                  true,
+                  true,
+                  opts.foldPreferenceBonus,
+                ) + 0.08,
+            });
+          }
         }
       }
     }
@@ -1908,12 +2031,33 @@ export function packTubularRowBlocks(
     );
     candidates.push(sOrphanSideAlt);
 
-    // Strategi 8 (khusus deepOptimize): Selang-seling baris Lengan di antara baris Badan
+    // Strategi 8: Badan Seukuran Per Baris (selang-seling Belah Tepi ½A+A+½A <-> Utuh B+B) + Blok Lengan 2.5 di bawah
+    // (persis layout garmen: tinggi tiap baris 100% rata, bahu mengunci penuh di posisi 25% & 75%)
+    const sSameSize = buildRows({
+      allowSplit2: true,
+      foldPreferenceBonus: 0.02,
+      allowSideStack: false,
+      allowFlankFoldStack: true,
+      preferSameSizeBodyRows: true,
+    });
+    const sSameSizeAlt = applyAlternatingBodyFoldShift(
+      sSameSize,
+      foldPairs,
+      printableW,
+      gap,
+      true,
+      false,
+    );
+    candidates.push(sSameSizeAlt);
+    candidates.push([...sSameSizeAlt].reverse());
+
+    // Strategi 9 (khusus deepOptimize): Selang-seling baris Lengan di antara baris Badan
     if (deepOptimize) {
       candidates.push(interleaveSleeveBodyRows(s5SleeveAlign));
       candidates.push(interleaveSleeveBodyRows(s1));
       candidates.push(interleaveSleeveBodyRows(sOrphanAlt));
       candidates.push(interleaveSleeveBodyRows(sOrphanFlankAlt));
+      candidates.push(interleaveSleeveBodyRows(sSameSizeAlt));
     }
   } else {
     const base = buildRows({

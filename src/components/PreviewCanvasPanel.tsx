@@ -15,13 +15,20 @@ import {
 } from 'lucide-react';
 import { computePaddedDefectRect } from '@/lib/defects';
 import type { MarkerPreviewSummary } from '@/lib/exporters';
-import { DesignItem, GangSheetConfig, PackingResult } from '@/types/gangsheet';
+import {
+  DesignItem,
+  GangSheetConfig,
+  MarkerZone,
+  PackingResult,
+} from '@/types/gangsheet';
 
 interface PreviewCanvasPanelProps {
   items: DesignItem[];
   config: GangSheetConfig;
   result: PackingResult;
   markerSummary?: MarkerPreviewSummary | null;
+  markerZones?: MarkerZone[];
+  markerSpreadingSteps?: string[];
   isLoading?: boolean;
   loadingText?: string | null;
   isExportingPdf: boolean;
@@ -42,6 +49,8 @@ export function PreviewCanvasPanel({
   config,
   result,
   markerSummary = null,
+  markerZones,
+  markerSpreadingSteps,
   isLoading = false,
   loadingText = null,
   isExportingPdf,
@@ -395,6 +404,54 @@ export function PreviewCanvasPanel({
       ctx.lineWidth = 1;
       ctx.strokeRect(sOriginX, sOriginY, sheetW, sH);
 
+      // Stepped-Zone dividers & right-side labels (khusus mode Gelar Bertingkat)
+      if (sIdx === 0 && markerZones && markerZones.length > 0) {
+        for (const z of markerZones) {
+          const y0 = sOriginY + z.yStartCm * pxPerCm;
+          const y1 = sOriginY + z.yEndCm * pxPerCm;
+          const midY = (y0 + y1) / 2;
+
+          // Garis batas horizontal antar zona
+          if (z.zoneIndex > 1) {
+            ctx.save();
+            ctx.strokeStyle = '#f59e0b';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([6, 4]);
+            ctx.beginPath();
+            ctx.moveTo(sOriginX, y0);
+            ctx.lineTo(sOriginX + sheetW + 10, y0);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Bracket tipis & label di sisi kanan luar kain agar tidak menutupi pola
+          ctx.save();
+          const bracketX = sOriginX + sheetW + 6;
+          ctx.strokeStyle = '#d97706';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(bracketX, y0 + 2);
+          ctx.lineTo(bracketX + 5, y0 + 2);
+          ctx.lineTo(bracketX + 5, y1 - 2);
+          ctx.lineTo(bracketX, y1 - 2);
+          ctx.stroke();
+
+          const badgeText = `ZONA ${z.zoneIndex} · ${z.lengthCm.toFixed(1)} cm (${z.yStartCm.toFixed(1)}–${z.yEndCm.toFixed(1)} cm) · ${z.stacks} gelaran (${z.fabricLayers} lapis) · ${z.label} · ${z.efficiencyPercent.toFixed(1)}%`;
+          ctx.font = 'bold 10px ui-sans-serif, system-ui, sans-serif';
+          const tw = ctx.measureText(badgeText).width;
+          const bx = bracketX + 10;
+          const bh = 18;
+          const by = midY - bh / 2;
+          ctx.fillStyle = 'rgba(180, 83, 9, 0.92)';
+          ctx.fillRect(bx, by, tw + 12, bh);
+          ctx.fillStyle = '#ffffff';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(badgeText, bx + 6, midY);
+          ctx.restore();
+        }
+      }
+
       // Canvas badge above/top-left when multiple canvases exist
       if (sheets.length > 1) {
         const label = `Kanvas ${sIdx + 1} (${s.lengthCm.toFixed(1)} cm)`;
@@ -500,7 +557,7 @@ export function PreviewCanvasPanel({
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('cm', RULER_SIZE / 2, RULER_SIZE / 2);
-  }, [config, result, pxPerCm, pan, imagesVersion, darkSheetBg]);
+  }, [config, result, pxPerCm, pan, imagesVersion, darkSheetBg, markerZones]);
 
   // Redraw on resize
   useEffect(() => {
@@ -733,6 +790,40 @@ export function PreviewCanvasPanel({
           <span>
             Isi 1 gelaran: <strong>{markerSummary.batchDetail}</strong>
           </span>
+        </div>
+      )}
+
+      {markerZones && markerZones.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-amber-200 bg-amber-50/80 px-4 py-1.5 text-[11px] text-amber-950">
+          {markerZones.map((z) => (
+            <span
+              key={z.zoneIndex}
+              className="inline-flex items-center gap-1 rounded border border-amber-300 bg-white px-2 py-0.5 text-[10.5px] tabular-nums shadow-2xs"
+            >
+              <strong className="text-amber-800">Zona {z.zoneIndex}</strong>
+              <span className="text-slate-500">({z.label}):</span>
+              <strong className="text-slate-900">{z.lengthCm.toFixed(1)} cm</strong>
+              <span className="text-slate-500">
+                [{z.yStartCm.toFixed(0)}–{z.yEndCm.toFixed(0)} cm]
+              </span>
+              <span className="font-semibold text-indigo-700">
+                · {z.stacks} gelaran ({z.fabricLayers} lapis)
+              </span>
+            </span>
+          ))}
+          {markerSpreadingSteps && markerSpreadingSteps.length > 0 && (
+            <span className="ml-1 inline-flex flex-wrap items-center gap-1 text-[10.5px] font-medium text-emerald-900">
+              <strong className="text-emerald-700">Urutan Gelar:</strong>
+              {markerSpreadingSteps.map((st, idx) => (
+                <span
+                  key={idx}
+                  className="rounded border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[10px]"
+                >
+                  {idx + 1}. {st}
+                </span>
+              ))}
+            </span>
+          )}
         </div>
       )}
 
