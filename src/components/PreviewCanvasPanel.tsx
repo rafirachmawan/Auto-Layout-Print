@@ -802,10 +802,14 @@ export function PreviewCanvasPanel({
             >
               <strong className="text-amber-800">Zona {z.zoneIndex}</strong>
               <span className="text-slate-500">({z.label}):</span>
-              <strong className="text-slate-900">{z.lengthCm.toFixed(1)} cm</strong>
-              <span className="text-slate-500">
-                [{z.yStartCm.toFixed(0)}–{z.yEndCm.toFixed(0)} cm]
-              </span>
+              <strong className="text-slate-900">
+                0–{z.yEndCm.toFixed(1)} cm
+              </strong>
+              {z.zoneIndex > 1 && (
+                <span className="text-slate-500">
+                  (segmen {z.lengthCm.toFixed(1)} cm)
+                </span>
+              )}
               <span className="font-semibold text-indigo-700">
                 · {z.stacks} gelaran ({z.fabricLayers} lapis)
               </span>

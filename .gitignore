@@ -48,6 +48,7 @@ next-env.d.ts
 server*.log
 
 # artefak agent / sparrow di root proyek
+/cache/
 /output/
 /logs/
 
