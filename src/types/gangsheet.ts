@@ -104,6 +104,8 @@ export interface DesignItem {
   userResized?: boolean;
   /** Optional size group label (e.g. "M", "L", "XL", "XXL") for Mode Pola Potong */
   sizeGroup?: string;
+  /** Optional part label decoded from inner part QR (e.g. "DEPAN", "BELAKANG", "LENGAN KIRI", "LENGAN KANAN", "KUPLUK KIRI") */
+  partLabel?: string;
   /** Whether this design is included in the current layout (default true; false skips it for re-print/patch) */
   enabled?: boolean;
   qty: number;
@@ -216,6 +218,43 @@ export interface PackingResult {
   computeTimeMs: number;
 }
 
+export interface ColorDemandRow {
+  id: string;
+  warna: string;
+  kodeProduk?: string;
+  /** Jumlah permintaan per ukuran untuk warna ini, mis. { XL: 5, L: 0 } */
+  qtyBySize: Record<string, number>;
+}
+
+export interface ZoneColorStacks {
+  warna: string;
+  stacks: number;
+  fabricLayers: number;
+}
+
+export interface ColorProductionBreakdown {
+  warna: string;
+  totalGelaran: number;
+  totalFabricCm: number;
+  pcsJadi: number;
+  pcsPerSize: string[];
+  sisaBagian: number;
+  /** Cadangan kaos utuh per ukuran (mis. ["L: +3 pcs", "XL: +1 pcs"]) */
+  cadanganPcsDetail: string[];
+  /** Sisa potongan bagian lepas per ukuran & kategori (mis. ["XL Lengan: +2 bagian"]) */
+  sisaLepasDetail: string[];
+}
+
+export interface EfficiencySuggestion {
+  currentEfficiency: number;
+  targetEfficiency: number;
+  /** Penambahan qty per ukuran yang disarankan agar layout mencapai 100% */
+  additions: Array<{ ukuran: string; tambah: number }>;
+  summaryText: string;
+  projectedTotalFabricMeter: number;
+  projectedLengthCm: number;
+}
+
 export interface MarkerZone {
   zoneIndex: number;
   /** Label ringkas isi zona (mis. "Badan XL + L", "Lengan") */
@@ -232,6 +271,8 @@ export interface MarkerZone {
   stacks: number;
   /** Jumlah lapis kain fisik zona ini (stacks * 2 untuk kain sarung) */
   fabricLayers: number;
+  /** Rincian gelaran per warna pada zona ini (jika multi-warna aktif) */
+  colorStacks?: ZoneColorStacks[];
   /** Efisiensi area khusus di dalam zona ini (%) */
   efficiencyPercent: number;
   /** Total pemakaian kain zona ini = lengthCm * stacks (cm) */
@@ -253,6 +294,8 @@ export interface MarkerProductionReport {
   sisaBagian: number;
   /** Rincian sisa bagian per ukuran & kategori (mis. ["L Lengan: +40 bagian", "XL Lengan: +20 bagian"]) */
   sisaDetail: string[];
+  /** Rincian hasil & sisa per warna (jika multi-warna aktif) */
+  byColor?: ColorProductionBreakdown[];
 }
 
 export interface MarkerBatch {
@@ -277,6 +320,8 @@ export interface MarkerBatch {
   spreadingSteps?: string[];
   /** Laporan produksi rinci: jumlah pcs jadi, bagian jadi, dan sisa bagian */
   productionReport?: MarkerProductionReport;
+  /** Saran penambahan ukuran otomatis jika efisiensi < 100% atau ada zona renggang */
+  efficiencySuggestion?: EfficiencySuggestion;
   /** Hasil layout untuk preview & export batch ini */
   result: PackingResult;
 }

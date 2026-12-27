@@ -28,6 +28,8 @@ interface RenderedTarget {
 export interface AjtImportedItem {
   kodeDesign: string;
   kodeBagian: string;
+  /** Optional label bagian hasil baca QR sub-grup (mis. "DEPAN", "BELAKANG", "LENGAN KIRI", "LENGAN KANAN") */
+  partLabel?: string;
   linkDesign?: string;
   qty: number;
   fileName: string;
@@ -147,17 +149,55 @@ async function readTree(
   return nodes;
 }
 
+interface ContainerPartInfo {
+  partId: number;
+  qrId?: number;
+  partLabel?: string;
+}
+
 interface ContainerInfo {
   size: string;
   pageIndex: number;
   containerId: number;
   qrId: number;
   partIds: number[];
+  parts: ContainerPartInfo[];
+}
+
+const KNOWN_PART_KEYWORDS = [
+  'DEPAN',
+  'BELAKANG',
+  'BADAN',
+  'LENGAN',
+  'KUPLUK',
+  'HOOD',
+  'SAKU',
+  'MANSET',
+  'KERAH',
+  'RIB',
+  'KANTONG',
+  'TANGAN',
+  'FRONT',
+  'BACK',
+  'SLEEVE',
+  'POCKET',
+];
+
+function isLikelyPartLabel(text: string): boolean {
+  const upper = text.trim().toUpperCase();
+  if (!upper) return false;
+  return KNOWN_PART_KEYWORDS.some((kw) => upper.includes(kw));
+}
+
+function normalizePartLabel(value: string): string {
+  return value.trim().toUpperCase().replace(/\s+/g, ' ');
 }
 
 /**
- * Container = grup teratas yang berisi QR. Isi QR = kode ukuran (`M`, `XXL`, ...).
- * Semua anak langsung grup tersebut adalah bagian (QR tidak ikut).
+ * Container = grup teratas yang berisi QR Ukuran (`M`, `L`, `XL`, `XXL`, ...).
+ * Jika sub-grup bagian di dalamnya juga memiliki QR Bagian (`DEPAN`, `BELAKANG`,
+ * `LENGAN KIRI`, `LENGAN KANAN`, `KUPLUK KIRI`, ...), QR tersebut otomatis dibaca
+ * sebagai `partLabel` dan dijadwalkan untuk dihapus saat render PNG & export CDR.
  */
 async function resolveContainers(
   cdrPath: string,
@@ -215,35 +255,73 @@ async function resolveContainers(
     await writeJson(qrCachePath, texts);
   }
 
-  const containers = new Map<string, ContainerInfo>();
-
+  // Kumpulkan semua QR per grup induk teratas untuk memisahkan QR Ukuran (luar) vs QR Bagian (sub-grup)
+  const qrsByContainer = new Map<
+    number,
+    { ancestor: TreeNode; qrs: Array<{ node: TreeNode; branch: TreeNode; text: string }> }
+  >();
   for (const node of qrCandidates) {
     const raw = texts[keyOf(node)];
     if (!raw) continue;
-    const text = normalizeSize(raw);
-
+    const text = normalizePartLabel(raw);
     const ancestor = findTopLevelAncestor(node, byId);
     if (!ancestor || ancestor.Type !== SHAPE_GROUP) continue;
-
     const branch = directChildUnderAncestor(node, ancestor.StaticId, byId);
     if (!branch) continue;
 
-    const children = childrenIndex.get(ancestor.StaticId) ?? [];
-    const partIds = children
-      .filter((child) => child.StaticId !== branch.StaticId)
-      .map((child) => child.StaticId);
+    const bucket = qrsByContainer.get(ancestor.StaticId) ?? { ancestor, qrs: [] };
+    bucket.qrs.push({ node, branch, text });
+    qrsByContainer.set(ancestor.StaticId, bucket);
+  }
 
-    if (partIds.length === 0) {
-      throw new Error(`Grup QR '${text}' tidak memiliki bagian yang bisa di-layout.`);
+  const containers = new Map<string, ContainerInfo>();
+
+  for (const { ancestor, qrs } of qrsByContainer.values()) {
+    // Prioritas QR Ukuran luar:
+    // 1) QR yang teksnya BUKAN kata kunci bagian & berada langsung di grup teratas (`branch === node`)
+    // 2) QR mana pun yang teksnya BUKAN kata kunci bagian
+    const sizeQr =
+      qrs.find((q) => !isLikelyPartLabel(q.text) && q.branch.StaticId === q.node.StaticId) ??
+      qrs.find((q) => !isLikelyPartLabel(q.text));
+    if (!sizeQr) continue;
+
+    const sizeText = normalizeSize(sizeQr.text);
+    const partQrByBranch = new Map<number, { qrId: number; partLabel: string }>();
+    for (const q of qrs) {
+      if (q.node.StaticId === sizeQr.node.StaticId) continue;
+      if (q.branch.StaticId === sizeQr.branch.StaticId) continue;
+      if (!partQrByBranch.has(q.branch.StaticId)) {
+        partQrByBranch.set(q.branch.StaticId, {
+          qrId: q.node.StaticId,
+          partLabel: q.text,
+        });
+      }
     }
-    if (containers.has(text)) continue;
 
-    containers.set(text, {
-      size: text,
-      pageIndex: node.PageIndex,
+    const children = childrenIndex.get(ancestor.StaticId) ?? [];
+    const partChildren = children.filter(
+      (child) => child.StaticId !== sizeQr.branch.StaticId
+    );
+    if (partChildren.length === 0) {
+      throw new Error(`Grup QR '${sizeText}' tidak memiliki bagian yang bisa di-layout.`);
+    }
+    if (containers.has(sizeText)) continue;
+
+    const parts: ContainerPartInfo[] = partChildren.map((child) => {
+      const partQr = partQrByBranch.get(child.StaticId);
+      return {
+        partId: child.StaticId,
+        ...(partQr ? { qrId: partQr.qrId, partLabel: partQr.partLabel } : {}),
+      };
+    });
+
+    containers.set(sizeText, {
+      size: sizeText,
+      pageIndex: sizeQr.node.PageIndex,
       containerId: ancestor.StaticId,
-      qrId: node.StaticId,
-      partIds,
+      qrId: sizeQr.node.StaticId,
+      partIds: parts.map((p) => p.partId),
+      parts,
     });
   }
 
@@ -352,12 +430,24 @@ export async function importAjtPola(params: {
       sizes
     );
 
-    const wanted: Array<{ size: string; pageIndex: number; partId: number }> = [];
+    const wanted: Array<{
+      size: string;
+      pageIndex: number;
+      partId: number;
+      partQrId?: number;
+      partLabel?: string;
+    }> = [];
     for (const size of sizes) {
       const container = containers.get(size);
       if (!container) continue;
-      for (const partId of container.partIds) {
-        wanted.push({ size, pageIndex: container.pageIndex, partId });
+      for (const part of container.parts) {
+        wanted.push({
+          size,
+          pageIndex: container.pageIndex,
+          partId: part.partId,
+          ...(part.qrId ? { partQrId: part.qrId } : {}),
+          ...(part.partLabel ? { partLabel: part.partLabel } : {}),
+        });
       }
     }
 
@@ -367,6 +457,7 @@ export async function importAjtPola(params: {
     const targets = wanted.map((w) => ({
       pageIndex: w.pageIndex,
       topStaticId: w.partId,
+      qrStaticId: w.partQrId ?? 0,
       outPng: `part_${w.pageIndex}_${w.partId}.png`,
     }));
     const targetsPath = path.join(workDir, 'part-targets.json');
@@ -412,6 +503,7 @@ export async function importAjtPola(params: {
       items.push({
         kodeDesign,
         kodeBagian: label,
+        ...(w.partLabel ? { partLabel: w.partLabel } : {}),
         linkDesign: link,
         qty: 1,
         fileName: `${label}.png`,
@@ -423,6 +515,7 @@ export async function importAjtPola(params: {
           token,
           pageIndex: w.pageIndex,
           shapeStaticId: w.partId,
+          ...(w.partQrId ? { removeSubStaticId: w.partQrId } : {}),
         },
       });
     }

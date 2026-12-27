@@ -34,6 +34,9 @@ async function main(): Promise<void> {
     if (result.totalGelaran) bePayload.totalGelaran = result.totalGelaran;
     if (result.cadanganStok) bePayload.cadanganStok = result.cadanganStok;
     if (result.targetStok) bePayload.targetStok = result.targetStok;
+    if (result.efficiencySuggestion) {
+      bePayload.efficiencySuggestion = result.efficiencySuggestion;
+    }
     bePayload.layout = result.layout;
 
     log.info("Payload ke BE AJT (job:status)", bePayload);

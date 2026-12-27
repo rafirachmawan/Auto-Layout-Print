@@ -1,7 +1,10 @@
 import { compactTubularTrueShape } from "@/lib/tubularCompactor";
 import { type FoldPair, packTubularRowBlocks } from "@/lib/tubularRowPacker";
 import type {
+  ColorDemandRow,
+  ColorProductionBreakdown,
   DesignItem,
+  EfficiencySuggestion,
   GangSheetConfig,
   MarkerBatch,
   MarkerPlan,
@@ -9,9 +12,59 @@ import type {
   MarkerZone,
   PackingResult,
   PlacedItem,
+  ZoneColorStacks,
 } from "@/types/gangsheet";
 
+const BODY_LABEL_KEYWORDS = [
+  "DEPAN",
+  "BELAKANG",
+  "BADAN",
+  "BODY",
+  "FRONT",
+  "BACK",
+];
+
+const POOLABLE_LABEL_KEYWORDS = [
+  "LENGAN",
+  "SLEEVE",
+  "KUPLUK",
+  "HOOD",
+  "SAKU",
+  "KANTONG",
+  "POCKET",
+  "MANSET",
+  "RIB",
+  "KERAH",
+  "TANGAN",
+];
+
+/**
+ * Menghapus akhiran arah (`KIRI`, `KANAN`, `LEFT`, `RIGHT`, `_L`, `_R`) agar potongan
+ * simetris bolak-balik (mis. `LENGAN KIRI` & `LENGAN KANAN` -> `LENGAN`,
+ * `KUPLUK KIRI` & `KUPLUK KANAN` -> `KUPLUK`) otomatis masuk 1 pool stok.
+ */
+function normalizePartBaseLabel(rawLabel: string): string {
+  return rawLabel
+    .trim()
+    .toUpperCase()
+    .replace(/[_\-\s]+(KIRI|KANAN|LEFT|RIGHT|L|R)$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function getPartDisplayCategory(item: DesignItem): string {
+  if (item.partLabel && item.partLabel.trim().length > 0) {
+    return normalizePartBaseLabel(item.partLabel);
+  }
+  return classifyPart(item) === "body" ? "Badan" : "Lengan";
+}
+
 function classifyPart(item: DesignItem): "body" | "sleeve" {
+  if (item.partLabel && item.partLabel.trim().length > 0) {
+    const upper = item.partLabel.trim().toUpperCase();
+    if (BODY_LABEL_KEYWORDS.some((kw) => upper.includes(kw))) return "body";
+    if (POOLABLE_LABEL_KEYWORDS.some((kw) => upper.includes(kw))) return "sleeve";
+  }
   return item.targetCm.h >= 45 || item.targetCm.h >= item.targetCm.w * 1.05
     ? "body"
     : "sleeve";
@@ -25,6 +78,31 @@ function getGroupLabel(item: DesignItem): string {
   // Kelompokkan lebar per 2 cm agar Depan & Belakang ukuran sama masuk grup yang sama
   const bucketW = Math.round(item.targetCm.w / 2) * 2;
   return `${bucketW}cm`;
+}
+
+/**
+ * Kunci pool produksi:
+ * - Jika ada `partLabel` dari QR sub-grup:
+ *   - `DEPAN` / `BELAKANG` (badan) tetap dipisah per bagian.
+ *   - `LENGAN KIRI` & `LENGAN KANAN` -> `part|<ukuran>|LENGAN` (1 pool bolak-balik!).
+ *   - `KUPLUK KIRI` & `KUPLUK KANAN` -> `part|<ukuran>|KUPLUK` (1 pool bolak-balik!).
+ * - Jika tidak ada `partLabel` (file .cdr lama): fallback ke deteksi ukuran sebelumnya.
+ */
+function getProductionPoolKey(item: DesignItem): string {
+  const sz = getGroupLabel(item);
+  if (item.partLabel && item.partLabel.trim().length > 0) {
+    const base = normalizePartBaseLabel(item.partLabel);
+    if (BODY_LABEL_KEYWORDS.some((kw) => base.includes(kw))) {
+      return `body|${sz}|${base}`;
+    }
+    return `part|${sz}|${base}`;
+  }
+  if (classifyPart(item) !== "sleeve") {
+    return `body|${item.id}`;
+  }
+  const bw = Math.round(item.targetCm.w * 2);
+  const bh = Math.round(item.targetCm.h * 2);
+  return `sleeve|${sz}|${bw}x${bh}`;
 }
 
 interface PartGroup {
@@ -81,7 +159,360 @@ export interface SteppedZoneOptions {
   maxLengthCm: number;
   allowSplit2: boolean;
   tubularMode: boolean;
+  /** Permintaan per warna (opsional) untuk menghitung gelaran & sisa per warna */
+  colorDemands?: ColorDemandRow[];
+  /** Internal: lewati pencarian saran tambahan ukuran (untuk mencegah rekursi) */
+  skipSuggestion?: boolean;
+  /** Internal: mode cepat tanpa SA deep untuk simulasi saran */
+  fastMode?: boolean;
   onProgress?: (message: string) => void;
+}
+
+/**
+ * Menghitung distribusi gelaran per warna pada tiap zona, panduan gelar tangga per warna,
+ * serta rincian cadangan baju utuh & sisa bagian lepas milik masing-masing warna.
+ */
+function computeSteppedColorPlan(
+  group: ZoneDraft[],
+  zones: MarkerZone[],
+  batchItems: DesignItem[],
+  colorDemands: ColorDemandRow[],
+  mult: number,
+): {
+  byColor: ColorProductionBreakdown[];
+  colorSpreadingSteps: string[];
+  updatedTotalFabricCm: number;
+  updatedMaxStacks: number;
+} | null {
+  const mergedColorMap = new Map<string, Record<string, number>>();
+  const colorOrder: string[] = [];
+  for (const row of colorDemands) {
+    const rawKode = (row.kodeProduk || "").trim().toUpperCase();
+    const rawWarna = (row.warna || "").trim().toUpperCase();
+    if (!rawWarna && !rawKode) continue;
+    const label =
+      rawKode && rawWarna
+        ? `${rawKode} (${rawWarna})`
+        : rawKode || rawWarna;
+    let hasPositive = false;
+    for (const v of Object.values(row.qtyBySize)) {
+      if ((Number(v) || 0) > 0) hasPositive = true;
+    }
+    if (!hasPositive) continue;
+    if (!mergedColorMap.has(label)) {
+      mergedColorMap.set(label, {});
+      colorOrder.push(label);
+    }
+    const acc = mergedColorMap.get(label)!;
+    for (const [sz, qty] of Object.entries(row.qtyBySize)) {
+      const k = sz.trim().toUpperCase();
+      const n = Math.max(0, Math.round(Number(qty) || 0));
+      if (n > 0) acc[k] = (acc[k] ?? 0) + n;
+    }
+  }
+  if (colorOrder.length === 0) return null;
+
+  const itemById = new Map(batchItems.map((it) => [it.id, it]));
+  const zonePoolSlots: Array<Map<string, number>> = group.map((d) => {
+    const m = new Map<string, number>();
+    for (const [id, uq] of d.unitQtyById.entries()) {
+      const it = itemById.get(id);
+      if (!it) continue;
+      const pKey = getProductionPoolKey(it);
+      m.set(pKey, (m.get(pKey) ?? 0) + uq * d.kOnTable);
+    }
+    return m;
+  });
+
+  const zoneColorStacksList: ZoneColorStacks[][] = zones.map(() => []);
+  const byColor: ColorProductionBreakdown[] = [];
+  const colorSpreadingSteps: string[] = [];
+
+  for (const warna of colorOrder) {
+    const qtyBySize = mergedColorMap.get(warna)!;
+    const targetByPool = new Map<string, number>();
+    const itemsBySize = new Map<string, DesignItem[]>();
+    for (const it of batchItems) {
+      const sz = getGroupLabel(it);
+      const q = qtyBySize[sz] ?? 0;
+      const pKey = getProductionPoolKey(it);
+      targetByPool.set(pKey, (targetByPool.get(pKey) ?? 0) + q);
+      const list = itemsBySize.get(sz) ?? [];
+      list.push(it);
+      itemsBySize.set(sz, list);
+    }
+
+    const remNeed = new Map<string, number>(targetByPool);
+    const stacksByZone = new Array<number>(group.length).fill(0);
+
+    let guard = 0;
+    while (guard++ < 500) {
+      let hasRem = false;
+      for (const v of remNeed.values()) {
+        if (v > 0) {
+          hasRem = true;
+          break;
+        }
+      }
+      if (!hasRem) break;
+
+      let bestZ = -1;
+      let bestScore = -Infinity;
+      for (let zi = 0; zi < group.length; zi++) {
+        const slots = zonePoolSlots[zi];
+        let useful = 0;
+        let wasted = 0;
+        for (const [pKey, sl] of slots.entries()) {
+          const produced = sl * mult;
+          const need = remNeed.get(pKey) ?? 0;
+          if (need > 0) {
+            const u = Math.min(need, produced);
+            useful += u;
+            wasted += Math.max(0, produced - need);
+          } else {
+            wasted += produced;
+          }
+        }
+        if (useful <= 0) continue;
+        const zLen = Math.max(10, zones[zi].lengthCm);
+        const score = (useful * 2.8 - wasted * 0.45) / zLen;
+        if (
+          score > bestScore + 1e-4 ||
+          (Math.abs(score - bestScore) <= 1e-4 &&
+            bestZ >= 0 &&
+            stacksByZone[zi] < stacksByZone[bestZ])
+        ) {
+          bestScore = score;
+          bestZ = zi;
+        }
+      }
+      if (bestZ < 0) break;
+
+      stacksByZone[bestZ] += 1;
+      for (const [pKey, sl] of zonePoolSlots[bestZ].entries()) {
+        const cur = remNeed.get(pKey) ?? 0;
+        if (cur > 0) remNeed.set(pKey, Math.max(0, cur - sl * mult));
+      }
+    }
+
+    // Backward trim pass: jika zona campuran menambah produksi untuk pool yang sudah penuh
+    // dari zona murni (mis. Zona 4 Lengan XL 15 glr + Zona 3 Lengan XL+L 7 glr -> kelebihan +74!),
+    // pangkas gelaran zona yang sudah redundan selama semua pool tetap >= targetByPool.
+    const curProducedByPool = new Map<string, number>();
+    for (let zi = 0; zi < zones.length; zi++) {
+      const st = stacksByZone[zi];
+      if (st <= 0) continue;
+      for (const [pKey, sl] of zonePoolSlots[zi].entries()) {
+        curProducedByPool.set(
+          pKey,
+          (curProducedByPool.get(pKey) ?? 0) + sl * st * mult,
+        );
+      }
+    }
+    const trimOrder = zones
+      .map((z, idx) => ({ idx, len: z.lengthCm }))
+      .sort((a, b) => b.len - a.len);
+    for (const { idx: zi } of trimOrder) {
+      while (stacksByZone[zi] > 0) {
+        let canRemove = true;
+        for (const [pKey, sl] of zonePoolSlots[zi].entries()) {
+          const need = targetByPool.get(pKey) ?? 0;
+          const afterProd = (curProducedByPool.get(pKey) ?? 0) - sl * mult;
+          if (afterProd < need) {
+            canRemove = false;
+            break;
+          }
+        }
+        if (!canRemove) break;
+        stacksByZone[zi] -= 1;
+        for (const [pKey, sl] of zonePoolSlots[zi].entries()) {
+          curProducedByPool.set(
+            pKey,
+            (curProducedByPool.get(pKey) ?? 0) - sl * mult,
+          );
+        }
+      }
+    }
+
+    let colorFabricCm = 0;
+    const producedByPool = new Map<string, number>();
+    for (let zi = 0; zi < zones.length; zi++) {
+      const st = stacksByZone[zi];
+      if (st <= 0) continue;
+      zoneColorStacksList[zi].push({
+        warna,
+        stacks: st,
+        fabricLayers: st * mult,
+      });
+      colorFabricCm += zones[zi].lengthCm * st;
+      for (const [pKey, sl] of zonePoolSlots[zi].entries()) {
+        producedByPool.set(
+          pKey,
+          (producedByPool.get(pKey) ?? 0) + sl * st * mult,
+        );
+      }
+    }
+
+    const activeZIdx = stacksByZone
+      .map((st, idx) => ({ st, idx }))
+      .filter((x) => x.st > 0);
+    if (activeZIdx.length > 0) {
+      // Bagi zona aktif warna ini menjadi segmen-segmen bersebelahan (contiguous runs)
+      // agar tiap segmen bertingkat (baik mulai dari Zona 1 maupun Zona 3 dst.)
+      // menampilkan urutan "Gelar N glr (rentang penuh) -> Tambah +M glr (rentang pendek)".
+      const runs: Array<{ startZ: number; endZ: number }> = [];
+      let rStart = activeZIdx[0].idx;
+      let rEnd = rStart;
+      for (let k = 1; k < activeZIdx.length; k++) {
+        if (activeZIdx[k].idx === rEnd + 1) {
+          rEnd = activeZIdx[k].idx;
+        } else {
+          runs.push({ startZ: rStart, endZ: rEnd });
+          rStart = activeZIdx[k].idx;
+          rEnd = rStart;
+        }
+      }
+      runs.push({ startZ: rStart, endZ: rEnd });
+
+      const fmtSpan = (a: number, b: number) =>
+        a === 0
+          ? `sepanjang ${zones[b].yEndCm.toFixed(1)} cm`
+          : `area ${zones[a].yStartCm.toFixed(1)}–${zones[b].yEndCm.toFixed(1)} cm`;
+      const fmtRange = (a: number, b: number) =>
+        a === b ? `Zona ${a + 1}` : `Zona ${a + 1}–${b + 1}`;
+
+      for (const { startZ, endZ } of runs) {
+        let isDesc = true;
+        let isAsc = true;
+        for (let zi = startZ + 1; zi <= endZ; zi++) {
+          if (stacksByZone[zi] > stacksByZone[zi - 1]) isDesc = false;
+          if (stacksByZone[zi] < stacksByZone[zi - 1]) isAsc = false;
+        }
+
+        if (isDesc) {
+          let cum = 0;
+          for (let zi = endZ; zi >= startZ; zi--) {
+            const st = stacksByZone[zi];
+            if (st <= cum) continue;
+            const add = st - cum;
+            const prefix = cum === 0 ? "Gelar " : "Tambah +";
+            colorSpreadingSteps.push(
+              `[${warna}] ${prefix}${add} glr ${fmtSpan(startZ, zi)} (${fmtRange(startZ, zi)})`,
+            );
+            cum = st;
+          }
+        } else if (isAsc) {
+          let cum = 0;
+          for (let zi = startZ; zi <= endZ; zi++) {
+            const st = stacksByZone[zi];
+            if (st <= cum) continue;
+            const add = st - cum;
+            const prefix = cum === 0 ? "Gelar " : "Tambah +";
+            colorSpreadingSteps.push(
+              `[${warna}] ${prefix}${add} glr ${fmtSpan(zi, endZ)} (${fmtRange(zi, endZ)})`,
+            );
+            cum = st;
+          }
+        } else {
+          let zi = startZ;
+          while (zi <= endZ) {
+            const st = stacksByZone[zi];
+            let segEnd = zi;
+            while (segEnd + 1 <= endZ && stacksByZone[segEnd + 1] === st) {
+              segEnd++;
+            }
+            colorSpreadingSteps.push(
+              `[${warna}] Gelar ${st} glr ${fmtSpan(zi, segEnd)} (${fmtRange(zi, segEnd)})`,
+            );
+            zi = segEnd + 1;
+          }
+        }
+      }
+    }
+
+    let pcsJadi = 0;
+    const pcsPerSize: string[] = [];
+    const cadanganPcsDetail: string[] = [];
+    const sisaLepasDetail: string[] = [];
+    let colorSisaBagian = 0;
+
+    for (const [sz, list] of itemsBySize.entries()) {
+      const poolCounts = new Map<string, { count: number; rep: DesignItem }>();
+      for (const it of list) {
+        const pKey = getProductionPoolKey(it);
+        const cur = poolCounts.get(pKey);
+        if (cur) cur.count += 1;
+        else poolCounts.set(pKey, { count: 1, rep: it });
+      }
+      const pcsThisSize = Math.min(
+        ...Array.from(poolCounts.entries()).map(([pKey, info]) =>
+          Math.floor((producedByPool.get(pKey) ?? 0) / info.count),
+        ),
+      );
+      if (pcsThisSize > 0) {
+        pcsJadi += pcsThisSize;
+        pcsPerSize.push(`${sz}: ${pcsThisSize}`);
+      }
+
+      const tgtSz = qtyBySize[sz] ?? 0;
+      const extraPcs = Math.max(0, pcsThisSize - tgtSz);
+      if (extraPcs > 0) {
+        cadanganPcsDetail.push(`${sz}: +${extraPcs} pcs`);
+      }
+
+      const looseByCat = new Map<string, number>();
+      for (const [pKey, info] of poolCounts.entries()) {
+        const prod = producedByPool.get(pKey) ?? 0;
+        const tgt = targetByPool.get(pKey) ?? 0;
+        const extraTotal = Math.max(0, prod - tgt);
+        colorSisaBagian += extraTotal;
+        const loose = Math.max(0, extraTotal - extraPcs * info.count);
+        if (loose > 0) {
+          const catLabel = getPartDisplayCategory(info.rep);
+          looseByCat.set(catLabel, (looseByCat.get(catLabel) ?? 0) + loose);
+        }
+      }
+      for (const [catLabel, cnt] of looseByCat.entries()) {
+        sisaLepasDetail.push(`${sz} ${catLabel}: +${cnt} bagian`);
+      }
+    }
+
+    const colorMaxGelaran = Math.max(0, ...stacksByZone);
+    byColor.push({
+      warna,
+      totalGelaran: colorMaxGelaran,
+      totalFabricCm: Number(colorFabricCm.toFixed(2)),
+      pcsJadi,
+      pcsPerSize,
+      sisaBagian: colorSisaBagian,
+      cadanganPcsDetail,
+      sisaLepasDetail,
+    });
+  }
+
+  let updatedTotalFabricCm = 0;
+  let updatedMaxStacks = 1;
+  for (let zi = 0; zi < zones.length; zi++) {
+    const cs = zoneColorStacksList[zi];
+    const sumStacks = cs.reduce((s, x) => s + x.stacks, 0);
+    if (sumStacks > 0) {
+      zones[zi].colorStacks = cs;
+      zones[zi].stacks = sumStacks;
+      zones[zi].fabricLayers = sumStacks * mult;
+      zones[zi].zoneFabricCm = Number((zones[zi].lengthCm * sumStacks).toFixed(2));
+      const colorTag = cs.map((x) => `${x.warna} ${x.stacks} glr`).join(" + ");
+      zones[zi].detailText = `${colorTag} (${sumStacks * mult} lapis)`;
+    }
+    updatedTotalFabricCm += zones[zi].zoneFabricCm;
+    if (zones[zi].stacks > updatedMaxStacks) updatedMaxStacks = zones[zi].stacks;
+  }
+
+  return {
+    byColor,
+    colorSpreadingSteps,
+    updatedTotalFabricCm: Number(updatedTotalFabricCm.toFixed(2)),
+    updatedMaxStacks,
+  };
 }
 
 export async function planSteppedZonesTubular(
@@ -96,6 +527,9 @@ export async function planSteppedZonesTubular(
     maxLengthCm,
     allowSplit2,
     tubularMode,
+    colorDemands,
+    skipSuggestion = false,
+    fastMode = false,
     onProgress,
   } = options;
   const printableW = config.rollWidthCm - 2 * config.sideMarginCm;
@@ -350,6 +784,80 @@ export async function planSteppedZonesTubular(
   const usableMaxCm = Math.max(100, maxLengthCm - 2 * config.topBottomMarginCm);
   const usableMinCm = Math.max(50, minLengthCm - 2 * config.topBottomMarginCm);
 
+  // 4b) Sebelum Step 5 menghabiskan kuota 600 cm untuk baris badan, pastikan zona Lengan
+  // yang masih terlalu kecil (< 5 lengan = 1 baris bolong ~76%, padahal totalDemand >= 3)
+  // langsung digenapkan ke 5 lengan (2 baris penuh 2½ lengan = 100%) dengan gelaran lebih sedikit!
+  for (const d of drafts) {
+    if (d.category !== "sleeve" || d.stacks < 3) continue;
+    let totalOnTable = 0;
+    for (const q of d.unitQtyById.values()) totalOnTable += q * d.kOnTable;
+    if (totalOnTable <= 0 || totalOnTable >= 5) continue;
+    if (d.pack.result.efficiencyPercent >= 95) continue;
+
+    const needed = 5 - totalOnTable;
+    const sortedItems = [...d.items].sort(
+      (a, b) =>
+        (d.unitQtyById.get(b.id) ?? 0) - (d.unitQtyById.get(a.id) ?? 0) ||
+        b.targetCm.w - a.targetCm.w,
+    );
+    if (sortedItems.length === 0) continue;
+
+    const paddedMap = new Map<string, number>();
+    for (const [id, q] of d.unitQtyById.entries()) {
+      paddedMap.set(id, q * d.kOnTable);
+    }
+    for (let n = 0; n < needed; n++) {
+      const pick = sortedItems[n % sortedItems.length];
+      paddedMap.set(pick.id, (paddedMap.get(pick.id) ?? 0) + 1);
+    }
+
+    // Hitung gelaran baru untuk zona ini (gabungkan lengan identik kanan/kiri)
+    const poolNeed = new Map<string, number>();
+    const poolSlots = new Map<string, number>();
+    for (const it of d.items) {
+      const pKey = getProductionPoolKey(it);
+      const zoneNeed = (d.unitQtyById.get(it.id) ?? 0) * d.totalDemand * mult;
+      poolNeed.set(pKey, (poolNeed.get(pKey) ?? 0) + zoneNeed);
+      poolSlots.set(
+        pKey,
+        (poolSlots.get(pKey) ?? 0) + (paddedMap.get(it.id) ?? 0),
+      );
+    }
+    let newStacks = 1;
+    for (const [pKey, need] of poolNeed.entries()) {
+      const perStack = Math.max(1, poolSlots.get(pKey) ?? 1) * mult;
+      newStacks = Math.max(newStacks, Math.ceil(need / perStack));
+    }
+
+    const trialPack = packSingleZone(d.items, paddedMap, 1, false);
+    const curTotalLen = drafts.reduce(
+      (s, z) => s + z.pack.result.totalLengthCm,
+      0,
+    );
+    const nextTotalLen =
+      curTotalLen -
+      d.pack.result.totalLengthCm +
+      trialPack.result.totalLengthCm;
+    const origFabric = d.pack.result.totalLengthCm * d.stacks;
+    const nextFabric = trialPack.result.totalLengthCm * newStacks;
+
+    if (
+      trialPack.result.unplacedItemIds.length === 0 &&
+      trialPack.result.totalLengthCm > 0 &&
+      nextTotalLen <= usableMaxCm &&
+      trialPack.result.efficiencyPercent >
+        d.pack.result.efficiencyPercent + 5 &&
+      nextFabric <= origFabric + 10
+    ) {
+      d.unitQtyById = paddedMap;
+      d.kOnTable = 1;
+      d.stacks = newStacks;
+      d.totalDemand = newStacks;
+      d.pack = trialPack;
+      await yieldToUi();
+    }
+  }
+
   for (let step = 0; step < 12; step++) {
     const curTotalLen = drafts.reduce(
       (s, d) => s + d.pack.result.totalLengthCm,
@@ -370,15 +878,38 @@ export async function planSteppedZonesTubular(
 
     let grew = false;
     for (const { d } of growable) {
-      // Cari kNext: utamakan pembagi pas dari totalDemand agar 0 kelebihan potong!
+      // Hitung estimasi panjang per k=1 agar tidak memanggil packer pada kNext yang jelas > usableMaxCm
+      const unitLenEst = d.pack.result.totalLengthCm / Math.max(1, d.kOnTable);
+      const unitPatterns = Array.from(d.unitQtyById.values()).reduce(
+        (s, q) => s + q,
+        0,
+      );
+      const maxKByLen = Math.floor(
+        (usableMaxCm - (curTotalLen - d.pack.result.totalLengthCm) + 15) /
+          Math.max(1, unitLenEst),
+      );
+      // Cegah zona lengan membengkak hingga 25–50 pola di 1 zona (SA + true-shape compactor O(N²)),
+      // karena 5–20 lengan sudah 100% efisien.
+      const maxKBySleeve =
+        d.category === "sleeve" && unitPatterns > 0
+          ? Math.max(d.kOnTable, Math.floor(20 / unitPatterns))
+          : d.totalDemand;
+      const maxAllowedK = Math.min(d.totalDemand, maxKByLen, maxKBySleeve);
+      if (maxAllowedK <= d.kOnTable) continue;
+
+      // Cari kNext: utamakan pembagi pas dari totalDemand yang masih <= maxAllowedK agar 0 kelebihan potong!
       let kNext = d.kOnTable + 1;
-      for (let cand = d.kOnTable + 1; cand <= Math.min(d.totalDemand, d.kOnTable + 4); cand++) {
+      for (
+        let cand = d.kOnTable + 1;
+        cand <= Math.min(maxAllowedK, d.kOnTable + 4);
+        cand++
+      ) {
         if (d.totalDemand % cand === 0) {
           kNext = cand;
           break;
         }
       }
-      if (kNext > d.totalDemand) continue;
+      if (kNext > maxAllowedK) continue;
 
       const trialPack = packSingleZone(d.items, d.unitQtyById, kNext, false);
       const nextTotalLen =
@@ -452,14 +983,19 @@ export async function planSteppedZonesTubular(
   drafts.push(...mergedDrafts);
 
   // 6) Deep-optimize (Simulated Annealing + 0.25 cm compactor) untuk setiap zona final
-  for (let i = 0; i < drafts.length; i++) {
-    const d = drafts[i];
-    onProgress?.(`Merapatkan zona ${i + 1}/${drafts.length}: ${d.label}...`);
-    const deep = packSingleZone(d.items, d.unitQtyById, d.kOnTable, true);
-    if (deep.result.unplacedItemIds.length === 0 && deep.result.totalLengthCm > 0) {
-      d.pack = deep;
+  if (!fastMode) {
+    for (let i = 0; i < drafts.length; i++) {
+      const d = drafts[i];
+      onProgress?.(`Merapatkan zona ${i + 1}/${drafts.length}: ${d.label}...`);
+      const deep = packSingleZone(d.items, d.unitQtyById, d.kOnTable, true);
+      if (
+        deep.result.unplacedItemIds.length === 0 &&
+        deep.result.totalLengthCm > 0
+      ) {
+        d.pack = deep;
+      }
+      await yieldToUi();
     }
-    await yieldToUi();
   }
 
   // 6b) Optimasi Blok Lengan Kelipatan 5 (100% efisiensi dengan sisa seminimal mungkin!):
@@ -479,7 +1015,16 @@ export async function planSteppedZonesTubular(
     return len > 0 ? (area / (config.rollWidthCm * len)) * 100 : 0;
   };
 
-  if (calcRawEfficiency(drafts) < 99.95) {
+  // Jalankan Step 6b kapan pun efisiensi < 99.95% ATAU ada zona lengan yang jumlah polanya
+  // bukan kelipatan 5 (mis. 24 lengan -> 24 % 5 = 4 -> menyisakan 1 bolong di baris terbawah!).
+  const hasNonMultiple5SleeveZone = drafts.some((d) => {
+    if (d.category !== "sleeve") return false;
+    let total = 0;
+    for (const q of d.unitQtyById.values()) total += q * d.kOnTable;
+    return total > 0 && total % 5 !== 0;
+  });
+
+  if (calcRawEfficiency(drafts) < 99.95 || hasNonMultiple5SleeveZone) {
     const extraZonesToAdd: ZoneDraft[] = [];
 
     for (const d of drafts) {
@@ -521,10 +1066,33 @@ export async function planSteppedZonesTubular(
           movedCountById.set(pick.id, (movedCountById.get(pick.id) ?? 0) + 1);
         }
 
-        // Kebutuhan total lembar (bagian) yang dipindahkan ke Zona Lengan Sisa
+        // Kebutuhan total lembar (bagian) AKTUAL yang dipindahkan ke Zona Lengan Sisa
+        // (hitung terhadap target order asli agar kelebihan gelaran sebelumnya tidak ikut dipindah!)
+        const otherProdById = new Map<string, number>();
+        for (const z of [...drafts, ...extraZonesToAdd]) {
+          if (z === d) continue;
+          const factor = z.kOnTable * z.stacks * mult;
+          for (const [id, uq] of z.unitQtyById.entries()) {
+            otherProdById.set(id, (otherProdById.get(id) ?? 0) + uq * factor);
+          }
+        }
         const remNeedParts = new Map<string, number>();
         for (const [id, cnt] of movedCountById.entries()) {
-          remNeedParts.set(id, cnt * d.stacks * mult);
+          const itemObj = d.items.find((it) => it.id === id);
+          if (itemObj) {
+            const producedByOthersAndMain =
+              (otherProdById.get(id) ?? 0) +
+              (mainMap.get(id) ?? 0) * d.stacks * mult;
+            const actualDeficit = Math.max(
+              0,
+              itemObj.qty - producedByOthersAndMain,
+            );
+            if (actualDeficit > 0) {
+              remNeedParts.set(id, actualDeficit);
+            }
+          } else {
+            remNeedParts.set(id, cnt * d.stacks * mult);
+          }
         }
 
         const movedIds = Array.from(remNeedParts.keys());
@@ -547,16 +1115,36 @@ export async function planSteppedZonesTubular(
             slotsLeft--;
           }
 
-          let remStacks = 1;
+          // Hitung gelaran Zona Lengan Sisa dengan menggabungkan lengan kiri/kanan yang identik
+          // (mis. 3 Lengan-1 + 2 Lengan-2 = 5 lengan XL × 4 glr × 2 lapis = 40 pas, bukan 5 glr = 50!)
+          const remPoolNeed = new Map<string, number>();
+          const remPoolSlots = new Map<string, number>();
           for (const id of movedIds) {
-            const need = remNeedParts.get(id) ?? 0;
-            const perStack = (remMap.get(id) ?? 1) * mult;
+            const itemObj = d.items.find((it) => it.id === id);
+            const pKey = itemObj ? getProductionPoolKey(itemObj) : id;
+            remPoolNeed.set(
+              pKey,
+              (remPoolNeed.get(pKey) ?? 0) + (remNeedParts.get(id) ?? 0),
+            );
+            remPoolSlots.set(
+              pKey,
+              (remPoolSlots.get(pKey) ?? 0) + (remMap.get(id) ?? 1),
+            );
+          }
+
+          let remStacks = 1;
+          for (const [pKey, need] of remPoolNeed.entries()) {
+            const perStack = (remPoolSlots.get(pKey) ?? 1) * mult;
             remStacks = Math.max(remStacks, Math.ceil(need / perStack));
           }
 
           if (remStacks < d.stacks) {
-            const mainItems = d.items.filter((it) => (mainMap.get(it.id) ?? 0) > 0);
-            const remItems = d.items.filter((it) => (remMap.get(it.id) ?? 0) > 0);
+            const mainItems = d.items.filter(
+              (it) => (mainMap.get(it.id) ?? 0) > 0,
+            );
+            const remItems = d.items.filter(
+              (it) => (remMap.get(it.id) ?? 0) > 0,
+            );
             const mainPack = packSingleZone(mainItems, mainMap, 1, true);
             const remPack = packSingleZone(remItems, remMap, 1, true);
 
@@ -590,7 +1178,14 @@ export async function planSteppedZonesTubular(
                 pack: remPack,
               };
 
-              const beforeRaw = calcRawEfficiency([...drafts, ...extraZonesToAdd]);
+              const beforeRaw = calcRawEfficiency([
+                ...drafts,
+                ...extraZonesToAdd,
+              ]);
+              const origZoneFabric = d.pack.result.totalLengthCm * d.stacks;
+              const nextZoneFabric =
+                mainPack.result.totalLengthCm * d.stacks +
+                remPack.result.totalLengthCm * remStacks;
               const origPack = d.pack;
               d.pack = mainPack;
               const afterRaw = calcRawEfficiency([
@@ -599,7 +1194,11 @@ export async function planSteppedZonesTubular(
                 remZone,
               ]);
 
-              if (afterRaw > beforeRaw + 0.15) {
+              if (
+                afterRaw > beforeRaw + 0.15 ||
+                (nextZoneFabric <= origZoneFabric + 0.5 &&
+                  afterRaw >= beforeRaw - 0.1)
+              ) {
                 d.items = mainItems;
                 d.unitQtyById = mainMap;
                 d.kOnTable = 1;
@@ -618,9 +1217,11 @@ export async function planSteppedZonesTubular(
         continue;
       }
 
-      // Fallback #2: Jika tidak bisa dipecah ke zona bawah, coba auto-pad +1..3 lengan di zona yang sama
+      // Fallback #2: Jika tidak bisa dipecah ke zona bawah (mis. zona lengan cuma 2 pola = 76.8%!),
+      // genapkan ke kelipatan 5 (mis. 2 -> 5 lengan = 2 baris penuh 100%) DAN hitung ulang gelarannya
+      // terhadap kebutuhan aktual (mis. 18 glr -> 8 glr = hemat kain & celah hilang 100%)!
       const needed = 5 - remMod;
-      if (needed < 1 || needed > 3) continue;
+      if (needed < 1 || needed > 4) continue;
 
       const sortedSleeves = [...d.items].sort(
         (a, b) =>
@@ -635,6 +1236,34 @@ export async function planSteppedZonesTubular(
         paddedMap.set(pick.id, (paddedMap.get(pick.id) ?? 0) + 1);
       }
 
+      // Hitung ulang gelaran baru setelah digenapkan ke kelipatan 5 (gabungkan lengan identik kanan/kiri)
+      const otherProdPad = new Map<string, number>();
+      for (const z of [...drafts, ...extraZonesToAdd]) {
+        if (z === d) continue;
+        const factor = z.kOnTable * z.stacks * mult;
+        for (const [id, uq] of z.unitQtyById.entries()) {
+          otherProdPad.set(id, (otherProdPad.get(id) ?? 0) + uq * factor);
+        }
+      }
+      const padPoolNeed = new Map<string, number>();
+      const padPoolSlots = new Map<string, number>();
+      for (const it of d.items) {
+        const pKey = getProductionPoolKey(it);
+        const deficit = Math.max(0, it.qty - (otherProdPad.get(it.id) ?? 0));
+        padPoolNeed.set(pKey, (padPoolNeed.get(pKey) ?? 0) + deficit);
+        padPoolSlots.set(
+          pKey,
+          (padPoolSlots.get(pKey) ?? 0) + (paddedMap.get(it.id) ?? 0),
+        );
+      }
+      let newStacks = 1;
+      for (const [pKey, need] of padPoolNeed.entries()) {
+        if (need <= 0) continue;
+        const perStack = Math.max(1, padPoolSlots.get(pKey) ?? 1) * mult;
+        newStacks = Math.max(newStacks, Math.ceil(need / perStack));
+      }
+      newStacks = Math.min(d.stacks, newStacks);
+
       const trialPack = packSingleZone(d.items, paddedMap, 1, true);
       const nextTotalLen =
         curTotalLen -
@@ -646,13 +1275,30 @@ export async function planSteppedZonesTubular(
         nextTotalLen <= usableMaxCm
       ) {
         const beforeRaw = calcRawEfficiency([...drafts, ...extraZonesToAdd]);
+        const origZoneEff = d.pack.result.efficiencyPercent;
+        const origZoneFabric = d.pack.result.totalLengthCm * d.stacks;
+        const nextZoneFabric = trialPack.result.totalLengthCm * newStacks;
         const origPack = d.pack;
         d.pack = trialPack;
         const afterRaw = calcRawEfficiency([...drafts, ...extraZonesToAdd]);
-        if (afterRaw > beforeRaw + 0.15) {
+
+        const fillsGapCheaper =
+          trialPack.result.efficiencyPercent > origZoneEff + 3 &&
+          nextZoneFabric <= origZoneFabric + 10;
+
+        if (
+          fillsGapCheaper ||
+          afterRaw > beforeRaw + 0.15 ||
+          (trialPack.result.totalLengthCm <=
+            origPack.result.totalLengthCm + 0.5 &&
+            afterRaw >= beforeRaw - 0.1)
+        ) {
+          const stacksReduced = newStacks < d.stacks;
           d.unitQtyById = paddedMap;
           d.kOnTable = 1;
-          d.extraPaddedSleeves = needed;
+          d.stacks = newStacks;
+          d.totalDemand = newStacks;
+          d.extraPaddedSleeves = stacksReduced ? undefined : needed;
         } else {
           d.pack = origPack;
         }
@@ -665,13 +1311,554 @@ export async function planSteppedZonesTubular(
     }
   }
 
-  // 7) URUTKAN ZONA DARI TUMPUKAN TERBANYAK -> TERKECIL (bentuk tangga, tanpa bolong di tengah!)
-  drafts.sort(
-    (a, b) =>
-      b.stacks - a.stacks ||
-      (a.category === "body" ? 0 : 1) - (b.category === "body" ? 0 : 1) ||
-      b.pack.result.totalLengthCm - a.pack.result.totalLengthCm,
+  // 6c) Reduksi Sisa Gabungan (Cara 1 + Cara 2) khusus Gelar Bertingkat:
+  // - Cara 1a: Pangkas `stacks` zona jika setelah penyesuaian slot semua item masih >= target.
+  // - Cara 1b: Pada zona lengan sisa dengan kelebihan potong, uji kurangi slot berlebih jika
+  //   sisa turun drastis dan efisiensi total batch tetap tinggi (>= 96%).
+  // - Cara 2 (Anak Tangga Bawah untuk permintaan ganjil): Jika masih ada sisa >= 2 bagian,
+  //   turunkan gelaran zona sisa menjadi `sTry` dan pindahkan kekurangan tipisnya ke sub-zona
+  //   bawah (`subStacks` lebih kecil) selama total panjang <= usableMaxCm & kain lebih irit!
+  const calcBatchProduction = (list: ZoneDraft[]) => {
+    const prod = new Map<string, number>();
+    for (const z of list) {
+      const factor = z.kOnTable * z.stacks * mult;
+      for (const [id, uq] of z.unitQtyById.entries()) {
+        prod.set(id, (prod.get(id) ?? 0) + uq * factor);
+      }
+    }
+    const poolProd = new Map<string, number>();
+    const poolTarget = new Map<string, number>();
+    for (const it of enabledItems) {
+      const pKey = getProductionPoolKey(it);
+      poolProd.set(pKey, (poolProd.get(pKey) ?? 0) + (prod.get(it.id) ?? 0));
+      poolTarget.set(pKey, (poolTarget.get(pKey) ?? 0) + it.qty);
+    }
+    let totalExtra = 0;
+    let totalDeficit = 0;
+    for (const [pKey, tgt] of poolTarget.entries()) {
+      const p = poolProd.get(pKey) ?? 0;
+      if (p > tgt) totalExtra += p - tgt;
+      else if (p < tgt) totalDeficit += tgt - p;
+    }
+    return { prod, totalExtra, totalDeficit };
+  };
+
+  // Cara 1a: Cek apakah ada zona yang stacks-nya bisa dikurangi tanpa menimbulkan defisit
+  for (const d of drafts) {
+    while (d.stacks > 1) {
+      d.stacks -= 1;
+      const check = calcBatchProduction(drafts);
+      if (check.totalDeficit > 0) {
+        d.stacks += 1;
+        break;
+      }
+    }
+  }
+
+  // Cara 1b: Pada zona lengan sisa (label "Lengan Sisa"), jika ada item kelebihan potong
+  // akibat padding slot, coba kurangi 1 slot item berlebih jika menurunkan sisa & efisiensi tetap >= 96%
+  for (const d of drafts) {
+    if (d.category !== "sleeve" || !d.label.startsWith("Lengan Sisa")) continue;
+    let improved = true;
+    let guard = 0;
+    while (improved && guard++ < 4) {
+      improved = false;
+      const before = calcBatchProduction(drafts);
+      if (before.totalExtra <= 0) break;
+
+      const excessIds = d.items
+        .filter((it) => {
+          const curSlots = (d.unitQtyById.get(it.id) ?? 0) * d.kOnTable;
+          if (curSlots <= 1) return false;
+          const prod = before.prod.get(it.id) ?? 0;
+          return prod - it.qty >= d.stacks * mult;
+        })
+        .sort(
+          (a, b) =>
+            (before.prod.get(b.id) ?? 0) -
+            b.qty -
+            ((before.prod.get(a.id) ?? 0) - a.qty),
+        );
+
+      if (excessIds.length === 0) break;
+      const pick = excessIds[0];
+      const beforeEff = calcRawEfficiency(drafts);
+      const beforeFabric = drafts.reduce(
+        (s, z) => s + z.pack.result.totalLengthCm * z.stacks,
+        0,
+      );
+      const nextMap = new Map<string, number>();
+      for (const [id, q] of d.unitQtyById.entries()) {
+        nextMap.set(id, q * d.kOnTable);
+      }
+      nextMap.set(pick.id, (nextMap.get(pick.id) ?? 1) - 1);
+
+      const trialPack = packSingleZone(d.items, nextMap, 1, true);
+      if (
+        trialPack.result.unplacedItemIds.length === 0 &&
+        trialPack.result.totalLengthCm > 0
+      ) {
+        const origMap = d.unitQtyById;
+        const origK = d.kOnTable;
+        const origPack = d.pack;
+        d.unitQtyById = nextMap;
+        d.kOnTable = 1;
+        d.pack = trialPack;
+
+        const after = calcBatchProduction(drafts);
+        const afterEff = calcRawEfficiency(drafts);
+        const afterLen = drafts.reduce(
+          (s, z) => s + z.pack.result.totalLengthCm,
+          0,
+        );
+        const afterFabric = drafts.reduce(
+          (s, z) => s + z.pack.result.totalLengthCm * z.stacks,
+          0,
+        );
+        if (
+          after.totalDeficit === 0 &&
+          after.totalExtra < before.totalExtra &&
+          afterLen <= usableMaxCm &&
+          afterFabric <= beforeFabric + 0.05 &&
+          afterEff >= beforeEff - 0.1
+        ) {
+          improved = true;
+        } else {
+          d.unitQtyById = origMap;
+          d.kOnTable = origK;
+          d.pack = origPack;
+        }
+      }
+    }
+  }
+
+  // Cara 2: Pecah Anak Tangga Bawah untuk permintaan ganjil / tidak habis dibagi!
+  // Contoh: Zona Sisa butuh 44 lembar (5 pola × 5 glr = 50 -> +6 sisa).
+  // Dipecah jadi: Zona Sisa Atas (5 pola × 4 glr = 40) + Anak Tangga Bawah (2 pola × 1 glr = 4) -> 0 sisa!
+  const stepDownSubZones: ZoneDraft[] = [];
+  const candidateTargets = [...drafts]
+    .filter((d) => d.category === "sleeve" && d.stacks >= 2)
+    .sort((a, b) => a.stacks - b.stacks);
+
+  for (const d of candidateTargets) {
+    const before = calcBatchProduction([...drafts, ...stepDownSubZones]);
+    if (before.totalExtra < 2) break;
+
+    const curTotalLen =
+      drafts.reduce((s, z) => s + z.pack.result.totalLengthCm, 0) +
+      stepDownSubZones.reduce((s, z) => s + z.pack.result.totalLengthCm, 0);
+    const remainLenBudget = usableMaxCm - curTotalLen;
+    if (remainLenBudget < 15) continue;
+
+    // Hitung produksi dari semua zona LAIN selain `d`
+    const otherProd = new Map<string, number>();
+    for (const z of [...drafts, ...stepDownSubZones]) {
+      if (z === d) continue;
+      const factor = z.kOnTable * z.stacks * mult;
+      for (const [id, uq] of z.unitQtyById.entries()) {
+        otherProd.set(id, (otherProd.get(id) ?? 0) + uq * factor);
+      }
+    }
+
+    const oldZoneFabric = d.pack.result.totalLengthCm * d.stacks;
+    let bestSplit: {
+      newStacks: number;
+      subZone: ZoneDraft;
+      newExtra: number;
+      newFabric: number;
+    } | null = null;
+
+    const tryStacksList = [d.stacks - 1, d.stacks - 2].filter((s) => s >= 1);
+    for (const sTry of tryStacksList) {
+      const deficitById = new Map<string, number>();
+      for (const it of d.items) {
+        const uq = (d.unitQtyById.get(it.id) ?? 0) * d.kOnTable;
+        const prodAtSTry = (otherProd.get(it.id) ?? 0) + uq * sTry * mult;
+        const def = Math.max(0, it.qty - prodAtSTry);
+        if (def > 0) deficitById.set(it.id, def);
+      }
+      if (deficitById.size === 0) continue;
+
+      const maxSubStacks = Math.min(3, sTry);
+      for (let subStacks = 1; subStacks <= maxSubStacks; subStacks++) {
+        const subMap = new Map<string, number>();
+        let totalSubPatterns = 0;
+        for (const [id, def] of deficitById.entries()) {
+          const q = Math.max(1, Math.ceil(def / (subStacks * mult)));
+          subMap.set(id, q);
+          totalSubPatterns += q;
+        }
+        // Batasi anak tangga bawah agar ringkas (<= 5 pola, 1–2 baris saja)
+        if (totalSubPatterns > 5) continue;
+
+        const subItems = d.items.filter((it) => (subMap.get(it.id) ?? 0) > 0);
+        const subPack = packSingleZone(subItems, subMap, 1, true);
+        if (
+          subPack.result.unplacedItemIds.length > 0 ||
+          subPack.result.totalLengthCm <= 0
+        ) {
+          continue;
+        }
+        if (subPack.result.totalLengthCm > remainLenBudget + 0.05) continue;
+
+        const subLabels = Array.from(
+          new Set(subItems.map((it) => getGroupLabel(it))),
+        );
+        const subZone: ZoneDraft = {
+          label:
+            subLabels.length === 1
+              ? `Tangga Sisa (${subLabels[0]})`
+              : `Tangga Sisa (${subLabels.join(" + ")})`,
+          category: "sleeve",
+          items: subItems,
+          unitQtyById: subMap,
+          totalDemand: subStacks,
+          kOnTable: 1,
+          stacks: subStacks,
+          pack: subPack,
+        };
+
+        const origStacks = d.stacks;
+        const beforeSplitEff = calcRawEfficiency([
+          ...drafts,
+          ...stepDownSubZones,
+        ]);
+        d.stacks = sTry;
+        const afterList = [...drafts, ...stepDownSubZones, subZone];
+        const after = calcBatchProduction(afterList);
+        const afterSplitEff = calcRawEfficiency(afterList);
+        d.stacks = origStacks;
+
+        const newFabric =
+          d.pack.result.totalLengthCm * sTry +
+          subPack.result.totalLengthCm * subStacks;
+
+        if (
+          after.totalDeficit === 0 &&
+          after.totalExtra < before.totalExtra &&
+          newFabric <= oldZoneFabric + 0.05 &&
+          afterSplitEff >= beforeSplitEff - 0.1
+        ) {
+          if (
+            !bestSplit ||
+            after.totalExtra < bestSplit.newExtra ||
+            (after.totalExtra === bestSplit.newExtra &&
+              newFabric < bestSplit.newFabric)
+          ) {
+            bestSplit = {
+              newStacks: sTry,
+              subZone,
+              newExtra: after.totalExtra,
+              newFabric,
+            };
+          }
+        }
+      }
+    }
+
+    if (bestSplit) {
+      d.stacks = bestSplit.newStacks;
+      stepDownSubZones.push(bestSplit.subZone);
+      await yieldToUi();
+    }
+  }
+
+  if (stepDownSubZones.length > 0) {
+    drafts.push(...stepDownSubZones);
+  }
+
+  // 6d) Khusus Multi-Warna (>= 2 warna): pecah zona Badan besar (mis. 444 cm = 3 blok × 148 cm)
+  // menjadi sub-zona anak tangga agar tiap warna bisa gelar pendek sesuai kebutuhannya
+  // (memangkas sisa cadangan & meteran kain secara drastis tanpa menurunkan efisiensi 100%)!
+  const distinctActiveColors = new Set(
+    (colorDemands ?? [])
+      .filter((r) =>
+        Object.values(r.qtyBySize).some((v) => (Number(v) || 0) > 0),
+      )
+      .map((r) => `${(r.kodeProduk || "").trim().toUpperCase()}|${(r.warna || "").trim().toUpperCase()}`),
   );
+  if (distinctActiveColors.size >= 2) {
+    const gcd2 = (a: number, b: number): number => {
+      let x = Math.abs(Math.round(a));
+      let y = Math.abs(Math.round(b));
+      while (y !== 0) {
+        const t = y;
+        y = x % y;
+        x = t;
+      }
+      return Math.max(1, x);
+    };
+
+    const splitDrafts: ZoneDraft[] = [];
+    for (const d of drafts) {
+      // 6d-a) Pecah zona Lengan campuran (mis. Lengan XL + L, 97 cm) menjadi per ukuran
+      // (Lengan XL 48.5 cm + Lengan L 48.5 cm, masing-masing 5 lengan = 100%) agar warna yang
+      // tidak memesan ukuran tertentu (mis. PUTIH tidak pesan L) tidak ikut memotong lengannya!
+      if (d.category === "sleeve") {
+        const bySize = new Map<string, DesignItem[]>();
+        let totalSl = 0;
+        for (const it of d.items) {
+          const q = (d.unitQtyById.get(it.id) ?? 0) * d.kOnTable;
+          if (q <= 0) continue;
+          totalSl += q;
+          const sz = getGroupLabel(it);
+          const list = bySize.get(sz) ?? [];
+          list.push(it);
+          bySize.set(sz, list);
+        }
+        if (bySize.size >= 2 && totalSl >= 8) {
+          const perSizeZones: ZoneDraft[] = [];
+          let addedLen = 0;
+          let allOk = true;
+          for (const [sz, szItems] of bySize.entries()) {
+            const szMap = new Map<string, number>();
+            for (const it of szItems) szMap.set(it.id, 1);
+            let slotsLeft = 5 - szItems.length;
+            let idx = 0;
+            while (slotsLeft > 0 && szItems.length > 0) {
+              const pick = szItems[idx % szItems.length];
+              szMap.set(pick.id, (szMap.get(pick.id) ?? 0) + 1);
+              slotsLeft--;
+              idx++;
+            }
+            const szPack = packSingleZone(szItems, szMap, 1, true);
+            if (
+              szPack.result.unplacedItemIds.length > 0 ||
+              szPack.result.totalLengthCm <= 0 ||
+              szPack.result.efficiencyPercent < 95.0
+            ) {
+              allOk = false;
+              break;
+            }
+            addedLen += szPack.result.totalLengthCm;
+            perSizeZones.push({
+              ...d,
+              label: `Lengan ${sz}`,
+              items: szItems,
+              unitQtyById: szMap,
+              kOnTable: 1,
+              totalDemand: d.stacks,
+              pack: szPack,
+            });
+          }
+          const curTotalLen = drafts.reduce(
+            (s, z) => s + z.pack.result.totalLengthCm,
+            0,
+          );
+          const nextTotalLen =
+            curTotalLen - d.pack.result.totalLengthCm + addedLen;
+          if (allOk && nextTotalLen <= usableMaxCm + 0.5) {
+            splitDrafts.push(...perSizeZones);
+            continue;
+          }
+        }
+        splitDrafts.push(d);
+        continue;
+      }
+
+      // 6d-b) Pecah zona Badan campuran (mis. Badan XL + L) per ukuran bila warna-warna
+      // tidak memesan ukuran yang sama (mis. PUTIH hanya minta L, BIRU hanya minta XL),
+      // agar tiap warna hanya memotong badan ukuran yang benar-benar dipesannya (0 terbuang)!
+      if (d.category === "body") {
+        const bodyBySize = new Map<string, DesignItem[]>();
+        for (const it of d.items) {
+          const q = (d.unitQtyById.get(it.id) ?? 0) * d.kOnTable;
+          if (q <= 0) continue;
+          const sz = getGroupLabel(it);
+          const list = bodyBySize.get(sz) ?? [];
+          list.push(it);
+          bodyBySize.set(sz, list);
+        }
+
+        if (bodyBySize.size >= 2) {
+          // Cek apakah profil warna antar ukuran di zona ini berbeda
+          const colorQtyByColorKey = new Map<string, Record<string, number>>();
+          for (const row of colorDemands ?? []) {
+            const cKey = `${(row.kodeProduk || "").trim().toUpperCase()}|${(row.warna || "").trim().toUpperCase()}`;
+            const cur = colorQtyByColorKey.get(cKey) ?? {};
+            for (const [sz, q] of Object.entries(row.qtyBySize)) {
+              const n = Math.max(0, Math.round(Number(q) || 0));
+              if (n > 0) cur[sz] = (cur[sz] ?? 0) + n;
+            }
+            if (Object.values(cur).some((v) => v > 0)) {
+              colorQtyByColorKey.set(cKey, cur);
+            }
+          }
+          const sizeColorSigs = new Set<string>();
+          for (const sz of bodyBySize.keys()) {
+            const owners = Array.from(colorQtyByColorKey.entries())
+              .filter(([, qMap]) => (qMap[sz] ?? 0) > 0)
+              .map(([cKey]) => cKey)
+              .sort()
+              .join(",");
+            sizeColorSigs.add(owners);
+          }
+
+          if (sizeColorSigs.size >= 2) {
+            const perSizeBodyZones: ZoneDraft[] = [];
+            let addedLen = 0;
+            let allOk = true;
+            for (const [sz, szItems] of bodyBySize.entries()) {
+              const szMap = new Map<string, number>();
+              for (const it of szItems) {
+                const uq = (d.unitQtyById.get(it.id) ?? 0) * d.kOnTable;
+                if (uq > 0) szMap.set(it.id, uq);
+              }
+              const szPack = packSingleZone(szItems, szMap, 1, true);
+              if (
+                szPack.result.unplacedItemIds.length > 0 ||
+                szPack.result.totalLengthCm <= 0 ||
+                szPack.result.efficiencyPercent < 90.0
+              ) {
+                allOk = false;
+                break;
+              }
+              addedLen += szPack.result.totalLengthCm;
+              perSizeBodyZones.push({
+                ...d,
+                label: `Badan ${sz}`,
+                items: szItems,
+                unitQtyById: szMap,
+                kOnTable: 1,
+                totalDemand: d.stacks,
+                pack: szPack,
+              });
+            }
+            const curTotalLen = drafts.reduce(
+              (s, z) => s + z.pack.result.totalLengthCm,
+              0,
+            );
+            const nextTotalLen =
+              curTotalLen - d.pack.result.totalLengthCm + addedLen;
+            if (allOk && nextTotalLen <= usableMaxCm + 0.5) {
+              splitDrafts.push(...perSizeBodyZones);
+              continue;
+            }
+          }
+        }
+      }
+
+      if (d.category !== "body" || d.pack.result.totalLengthCm < 240) {
+        splitDrafts.push(d);
+        continue;
+      }
+      const flatVals = Array.from(d.unitQtyById.values())
+        .map((q) => q * d.kOnTable)
+        .filter((q) => q > 0);
+      if (flatVals.length === 0) {
+        splitDrafts.push(d);
+        continue;
+      }
+      const blockCount = flatVals.reduce((acc, n) => gcd2(acc, n), flatVals[0]);
+      if (blockCount < 2 || blockCount > 4) {
+        splitDrafts.push(d);
+        continue;
+      }
+
+      const unitMap = new Map<string, number>();
+      for (const [id, q] of d.unitQtyById.entries()) {
+        const uq = Math.round((q * d.kOnTable) / blockCount);
+        if (uq > 0) unitMap.set(id, uq);
+      }
+      const unitPack = packSingleZone(d.items, unitMap, 1, true);
+      const curTotalLen = drafts.reduce(
+        (s, z) => s + z.pack.result.totalLengthCm,
+        0,
+      );
+      const nextTotalLen =
+        curTotalLen -
+        d.pack.result.totalLengthCm +
+        unitPack.result.totalLengthCm * blockCount;
+
+      if (
+        unitPack.result.unplacedItemIds.length === 0 &&
+        unitPack.result.totalLengthCm > 0 &&
+        nextTotalLen <= usableMaxCm + 0.5 &&
+        unitPack.result.efficiencyPercent >=
+          d.pack.result.efficiencyPercent - 1.0
+      ) {
+        for (let b = 0; b < blockCount; b++) {
+          splitDrafts.push({
+            ...d,
+            label: `${d.label} #${b + 1}`,
+            unitQtyById: new Map(unitMap),
+            kOnTable: 1,
+            totalDemand: d.stacks,
+            pack: unitPack,
+          });
+        }
+      } else {
+        splitDrafts.push(d);
+      }
+    }
+    drafts.length = 0;
+    drafts.push(...splitDrafts);
+  }
+
+  // 7) URUTKAN ZONA:
+  // - Single-warna: Tumpukan terbanyak -> terkecil (bentuk tangga standar).
+  // - Multi-warna (>= 2 warna): Kelompokkan zona milik warna yang sama agar bersebelahan
+  //   (Zona bersama dulu, lalu Warna 1 [Badan -> Lengan], lalu Warna 2 [Badan -> Lengan], dst.)
+  //   supaya tukang gelar tidak perlu melompati zona warna lain!
+  if (distinctActiveColors.size >= 2) {
+    const colorDemandsAgg = new Map<
+      string,
+      { totalQty: number; sizes: Set<string> }
+    >();
+    for (const row of colorDemands ?? []) {
+      const cKey = `${(row.kodeProduk || "").trim().toUpperCase()}|${(row.warna || "").trim().toUpperCase()}`;
+      let entry = colorDemandsAgg.get(cKey);
+      for (const [sz, q] of Object.entries(row.qtyBySize)) {
+        const n = Math.max(0, Math.round(Number(q) || 0));
+        if (n <= 0) continue;
+        if (!entry) {
+          entry = { totalQty: 0, sizes: new Set() };
+          colorDemandsAgg.set(cKey, entry);
+        }
+        entry.totalQty += n;
+        entry.sizes.add(sz);
+      }
+    }
+    const orderedColors = Array.from(colorDemandsAgg.entries())
+      .sort((a, b) => b[1].totalQty - a[1].totalQty)
+      .map(([cKey]) => cKey);
+    const colorRankMap = new Map<string, number>(
+      orderedColors.map((cKey, idx) => [cKey, idx + 1]),
+    );
+
+    const getZoneColorGroupRank = (z: ZoneDraft): number => {
+      const zSizes = new Set(z.items.map((it) => getGroupLabel(it)));
+      const owners: string[] = [];
+      for (const [cKey, info] of colorDemandsAgg.entries()) {
+        for (const sz of zSizes) {
+          if (info.sizes.has(sz)) {
+            owners.push(cKey);
+            break;
+          }
+        }
+      }
+      if (owners.length === 1) {
+        return colorRankMap.get(owners[0]) ?? 99;
+      }
+      // Zona bersama (>= 2 warna) di posisi paling atas (0)
+      return 0;
+    };
+
+    drafts.sort(
+      (a, b) =>
+        getZoneColorGroupRank(a) - getZoneColorGroupRank(b) ||
+        (a.category === "body" ? 0 : 1) - (b.category === "body" ? 0 : 1) ||
+        b.stacks - a.stacks ||
+        b.pack.result.totalLengthCm - a.pack.result.totalLengthCm,
+    );
+  } else {
+    drafts.sort(
+      (a, b) =>
+        b.stacks - a.stacks ||
+        (a.category === "body" ? 0 : 1) - (b.category === "body" ? 0 : 1) ||
+        b.pack.result.totalLengthCm - a.pack.result.totalLengthCm,
+    );
+  }
 
   // 8) Gabungkan zona ke dalam 1 batch (<= 600 cm); pecah ke batch berikutnya hanya jika total > maxLengthCm
   const batchGroups: ZoneDraft[][] = [];
@@ -697,13 +1884,16 @@ export async function planSteppedZonesTubular(
 
   for (let bIdx = 0; bIdx < batchGroups.length; bIdx++) {
     const group = batchGroups[bIdx];
-    // Pastikan urutan di dalam batch tetap terbanyak -> terkecil
-    group.sort(
-      (a, b) =>
-        b.stacks - a.stacks ||
-        (a.category === "body" ? 0 : 1) - (b.category === "body" ? 0 : 1) ||
-        b.pack.result.totalLengthCm - a.pack.result.totalLengthCm,
-    );
+    // Untuk single-warna, pastikan urutan di dalam batch tetap terbanyak -> terkecil;
+    // untuk multi-warna, pertahankan urutan kelompok warna dari Step 7.
+    if (distinctActiveColors.size < 2) {
+      group.sort(
+        (a, b) =>
+          b.stacks - a.stacks ||
+          (a.category === "body" ? 0 : 1) - (b.category === "body" ? 0 : 1) ||
+          b.pack.result.totalLengthCm - a.pack.result.totalLengthCm,
+      );
+    }
 
     const zones: MarkerZone[] = [];
     const mergedPlaced: PlacedItem[] = [];
@@ -776,13 +1966,20 @@ export async function planSteppedZonesTubular(
     for (const d of group) {
       const layerFactor = d.kOnTable * d.stacks * mult;
       for (const [id, uq] of d.unitQtyById.entries()) {
-        producedByItem.set(id, (producedByItem.get(id) ?? 0) + uq * layerFactor);
+        producedByItem.set(
+          id,
+          (producedByItem.get(id) ?? 0) + uq * layerFactor,
+        );
       }
     }
 
     const batchItemIds = new Set(producedByItem.keys());
     const batchItems = enabledItems.filter((it) => batchItemIds.has(it.id));
     const itemsBySize = new Map<string, DesignItem[]>();
+    const poolMap = new Map<
+      string,
+      { items: DesignItem[]; prod: number; tgt: number }
+    >();
     let bagianJadi = 0;
     let targetBagian = 0;
     let sisaBagian = 0;
@@ -791,18 +1988,32 @@ export async function planSteppedZonesTubular(
     for (const it of batchItems) {
       const prod = producedByItem.get(it.id) ?? 0;
       const tgt = it.qty;
-      const extra = Math.max(0, prod - tgt);
       bagianJadi += prod;
       targetBagian += tgt;
-      sisaBagian += extra;
 
       const sz = getGroupLabel(it);
       const list = itemsBySize.get(sz) ?? [];
       list.push(it);
       itemsBySize.set(sz, list);
 
+      const pKey = getProductionPoolKey(it);
+      const entry = poolMap.get(pKey);
+      if (entry) {
+        entry.items.push(it);
+        entry.prod += prod;
+        entry.tgt += tgt;
+      } else {
+        poolMap.set(pKey, { items: [it], prod, tgt });
+      }
+    }
+
+    for (const entry of poolMap.values()) {
+      const extra = Math.max(0, entry.prod - entry.tgt);
+      sisaBagian += extra;
       if (extra > 0) {
-        const catLabel = classifyPart(it) === "body" ? "Badan" : "Lengan";
+        const rep = entry.items[0];
+        const sz = getGroupLabel(rep);
+        const catLabel = getPartDisplayCategory(rep);
         const key = `${sz} ${catLabel}`;
         sisaByKey.set(key, (sisaByKey.get(key) ?? 0) + extra);
       }
@@ -811,9 +2022,23 @@ export async function planSteppedZonesTubular(
     let pcsJadi = 0;
     const pcsPerSize: string[] = [];
     for (const [sz, list] of itemsBySize.entries()) {
-      // Jumlah kaos utuh ukuran ini = nilai minimum bagian yang terpotong (depan/belakang/lengan)
+      // Kelompokkan per pool (badan tetap per item, lengan identik kanan/kiri digabung)
+      const sizePools = new Map<string, { count: number; prod: number }>();
+      for (const it of list) {
+        const pKey = getProductionPoolKey(it);
+        const cur = sizePools.get(pKey);
+        const p = producedByItem.get(it.id) ?? 0;
+        if (cur) {
+          cur.count += 1;
+          cur.prod += p;
+        } else {
+          sizePools.set(pKey, { count: 1, prod: p });
+        }
+      }
       const minProd = Math.min(
-        ...list.map((it) => producedByItem.get(it.id) ?? 0),
+        ...Array.from(sizePools.values()).map((sp) =>
+          Math.floor(sp.prod / sp.count),
+        ),
       );
       pcsJadi += minProd;
       pcsPerSize.push(`${sz}: ${minProd}`);
@@ -840,8 +2065,50 @@ export async function planSteppedZonesTubular(
             Math.min(100, (totalArtworkArea / totalFilmArea) * 100).toFixed(1),
           )
         : 0;
-    const maxStacks = Math.max(1, ...zones.map((z) => z.stacks));
-    const spreadingSteps = buildSpreadingSteps(zones);
+    let maxStacks = Math.max(1, ...zones.map((z) => z.stacks));
+    let spreadingSteps = buildSpreadingSteps(zones);
+    let finalBatchFabricCm = Number(totalZoneFabricCm.toFixed(2));
+
+    if (colorDemands && colorDemands.length > 0) {
+      const colorPlan = computeSteppedColorPlan(
+        group,
+        zones,
+        batchItems,
+        colorDemands,
+        mult,
+      );
+      if (colorPlan) {
+        productionReport.byColor = colorPlan.byColor;
+        spreadingSteps = colorPlan.colorSpreadingSteps;
+        finalBatchFabricCm = colorPlan.updatedTotalFabricCm;
+        maxStacks = colorPlan.updatedMaxStacks;
+
+        const totalPcsAllColors = colorPlan.byColor.reduce(
+          (s, c) => s + c.pcsJadi,
+          0,
+        );
+        const totalSisaAllColors = colorPlan.byColor.reduce(
+          (s, c) => s + c.sisaBagian,
+          0,
+        );
+        productionReport.pcsJadi = totalPcsAllColors;
+        productionReport.sisaBagian = totalSisaAllColors;
+        productionReport.bagianJadi =
+          productionReport.targetBagian + totalSisaAllColors;
+        const colorSisaLines: string[] = [];
+        for (const c of colorPlan.byColor) {
+          for (const cp of c.cadanganPcsDetail) {
+            colorSisaLines.push(`[${c.warna}] Cadangan ${cp}`);
+          }
+          for (const sl of c.sisaLepasDetail) {
+            colorSisaLines.push(`[${c.warna}] ${sl}`);
+          }
+        }
+        if (colorSisaLines.length > 0) {
+          productionReport.sisaDetail = colorSisaLines;
+        }
+      }
+    }
 
     const mergedResult: PackingResult = {
       placedItems: mergedPlaced,
@@ -874,14 +2141,147 @@ export async function planSteppedZonesTubular(
       fabricLayers: maxStacks * mult,
       setsPerLayer: totalPatternsOnTable,
       lengthCm: totalLengthCm,
-      totalFabricCm: Number(totalZoneFabricCm.toFixed(2)),
-      summaryText: `${zones.length} Zona Bertingkat (maks ${maxStacks} gelaran / ${maxStacks * mult} lapis) · Total kain ${(totalZoneFabricCm / 100).toFixed(2)} m`,
+      totalFabricCm: finalBatchFabricCm,
+      summaryText: `${zones.length} Zona Bertingkat (maks ${maxStacks} gelaran / ${maxStacks * mult} lapis) · Total kain ${(finalBatchFabricCm / 100).toFixed(2)} m`,
       splitItems: splitNames,
       zones,
       spreadingSteps,
       productionReport,
       result: mergedResult,
     });
+  }
+
+  // 9) Saran Penambahan Ukuran Otomatis jika efisiensi < 100% atau ada zona renggang (< 97%)
+  if (!skipSuggestion && batches.length > 0) {
+    const primary = batches[0];
+    const minZoneEff = primary.zones?.length
+      ? Math.min(...primary.zones.map((z) => z.efficiencyPercent))
+      : primary.result.efficiencyPercent;
+    const needsBoost =
+      primary.result.efficiencyPercent < 99.95 ||
+      (distinctActiveColors.size < 2 && minZoneEff < 97.0);
+
+    if (needsBoost) {
+      const sizeLabels = Array.from(
+        new Set(enabledItems.map((it) => getGroupLabel(it))),
+      );
+      const sizeWidth = new Map<string, number>();
+      for (const it of enabledItems) {
+        const sz = getGroupLabel(it);
+        if (classifyPart(it) === "body") {
+          sizeWidth.set(sz, Math.max(sizeWidth.get(sz) ?? 0, it.targetCm.w));
+        }
+      }
+      sizeLabels.sort(
+        (a, b) => (sizeWidth.get(a) ?? 999) - (sizeWidth.get(b) ?? 999),
+      );
+
+      const deltas = [2, 4, 6, 8, 10, 12, 16, 20];
+      let bestFast: {
+        sz: string;
+        delta: number;
+        trialItems: DesignItem[];
+        eff: number;
+        minZEff: number;
+      } | null = null;
+
+      let probes = 0;
+      for (const sz of sizeLabels) {
+        for (const delta of deltas) {
+          if (probes++ >= 12) break;
+          const trialItems = enabledItems.map((it) =>
+            getGroupLabel(it) === sz ? { ...it, qty: it.qty + delta } : it,
+          );
+          const trialRes = await planSteppedZonesTubular(
+            trialItems,
+            foldPairs,
+            allLookupItemsById,
+            config,
+            {
+              minLengthCm,
+              maxLengthCm,
+              allowSplit2,
+              tubularMode,
+              skipSuggestion: true,
+              fastMode: true,
+            },
+          );
+          const tbFast = trialRes.plan.batches[0];
+          if (!tbFast) continue;
+          const fEff = tbFast.result.efficiencyPercent;
+          const fMinZ = tbFast.zones?.length
+            ? Math.min(...tbFast.zones.map((z) => z.efficiencyPercent))
+            : fEff;
+          if (
+            fEff < primary.result.efficiencyPercent + 0.5 &&
+            fMinZ < minZoneEff + 6.0 &&
+            !(fEff >= 99.95 && fMinZ >= 97.0)
+          ) {
+            continue;
+          }
+
+          const isFull100 = fEff >= 99.95 && fMinZ >= 97.0;
+          const prevFull100 =
+            bestFast !== null &&
+            bestFast.eff >= 99.95 &&
+            bestFast.minZEff >= 97.0;
+
+          if (
+            !bestFast ||
+            (isFull100 && !prevFull100) ||
+            (isFull100 === prevFull100 &&
+              (delta < bestFast.delta ||
+                (delta === bestFast.delta && fEff > bestFast.eff)))
+          ) {
+            bestFast = { sz, delta, trialItems, eff: fEff, minZEff: fMinZ };
+          }
+          if (isFull100) break;
+        }
+        if (probes >= 12) break;
+      }
+
+      // Verifikasi HANYA 1 kandidat terbaik dengan mode penuh (`fastMode: false`) agar cepat
+      // dan angka yang disarankan 100% IDENTIK saat user klik "Terapkan Saran"!
+      if (bestFast) {
+        const verifiedRes = await planSteppedZonesTubular(
+          bestFast.trialItems,
+          foldPairs,
+          allLookupItemsById,
+          config,
+          {
+            minLengthCm,
+            maxLengthCm,
+            allowSplit2,
+            tubularMode,
+            skipSuggestion: true,
+            fastMode: false,
+          },
+        );
+        const tb = verifiedRes.plan.batches[0];
+        if (tb) {
+          const tEff = tb.result.efficiencyPercent;
+          const tMinZ = tb.zones?.length
+            ? Math.min(...tb.zones.map((z) => z.efficiencyPercent))
+            : tEff;
+          const improves =
+            (tEff >= 99.95 && tMinZ >= 97.0) ||
+            tEff >= primary.result.efficiencyPercent + 0.5 ||
+            tMinZ >= minZoneEff + 6.0;
+          if (improves) {
+            primary.efficiencySuggestion = {
+              currentEfficiency: primary.result.efficiencyPercent,
+              targetEfficiency: tEff,
+              additions: [{ ukuran: bestFast.sz, tambah: bestFast.delta }],
+              summaryText: `Tambah ${bestFast.sz} +${bestFast.delta} pcs → Efisiensi ${tEff.toFixed(1)}% (${tb.lengthCm.toFixed(1)} cm · ${(tb.totalFabricCm / 100).toFixed(2)} m kain)`,
+              projectedTotalFabricMeter: Number(
+                (tb.totalFabricCm / 100).toFixed(2),
+              ),
+              projectedLengthCm: tb.lengthCm,
+            };
+          }
+        }
+      }
+    }
   }
 
   const totalOrderParts = enabledItems.reduce((s, it) => s + it.qty, 0);

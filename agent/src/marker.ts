@@ -1,5 +1,11 @@
-import { type FoldPair, packTubularRowBlocks } from "../../src/lib/tubularRowPacker";
-import type { AlphaMask, DesignItem, GangSheetConfig } from "../../src/types/gangsheet";
+import { planSteppedZonesTubular } from "../../src/lib/steppedZonePlanner";
+import { type FoldPair } from "../../src/lib/tubularRowPacker";
+import type {
+  AlphaMask,
+  ColorDemandRow,
+  DesignItem,
+  GangSheetConfig,
+} from "../../src/types/gangsheet";
 import { packWithSparrow } from "./sparrow";
 import type {
   CadanganStokEntry,
@@ -116,6 +122,7 @@ function toPseudoDesignItem(item: PackItem): DesignItem {
       fillRatio: 1,
     },
     sizeGroup: item.size,
+    ...(item.partLabel ? { partLabel: item.partLabel } : {}),
   };
 }
 
@@ -626,20 +633,27 @@ export async function packAgentMarker(
   }
 
   // =========================================================================
-  // 2) KAIN TUBULAR (Sarung 2 lapis, Tegak 0°/180°, Auto Belah Tepi, Wajib 1 Batch)
-  // Memakai engine packTubularRowBlocks yang PERSIS SAMA dengan .print!
+  // 2) KAIN TUBULAR (Sarung 2 lapis, Tegak 0°/180°, Auto Belah Tepi, Gelar Bertingkat / Stepped Zones)
+  // Memakai engine planSteppedZonesTubular yang PERSIS SAMA dengan .print!
+  // Tumpukan Seragam dimatikan untuk isTurbular: true sesuai keputusan produk.
   // =========================================================================
   const designItems: DesignItem[] = [];
   const itemById = new Map<string, PackItem>();
+  const allLookupItemsById = new Map<string, DesignItem>();
   const foldPairs = new Map<string, FoldPair>();
 
   for (const it of items) {
     itemById.set(it.id, it);
     const d = toPseudoDesignItem(it);
     designItems.push(d);
+    allLookupItemsById.set(d.id, d);
     if (it.wCm >= Math.max(14, printableW * 0.14)) {
       const fp = buildNodeFoldPair(it, d);
-      if (fp) foldPairs.set(it.id, fp);
+      if (fp) {
+        foldPairs.set(it.id, fp);
+        allLookupItemsById.set(fp.leftHalf.id, fp.leftHalf);
+        allLookupItemsById.set(fp.rightHalf.id, fp.rightHalf);
+      }
     }
   }
 
@@ -660,133 +674,45 @@ export async function packAgentMarker(
     clientWhatsapp: "",
   };
 
-  const estK = Math.max(
-    1,
-    Math.min(
-      activeGcd,
-      Math.round((printableW * targetMidCm * 0.92) / Math.max(1, unitArea)),
-    ),
-  );
-  const maxReasonableK = Math.max(
-    1,
-    Math.min(
-      activeGcd,
-      Math.ceil((printableW * maxLengthCm * 1.25) / Math.max(1, unitArea)),
-    ),
-  );
-
-  const kCandidates = new Set<number>();
-  for (let d = 1; d <= maxReasonableK; d++) {
-    if (activeGcd % d === 0) kCandidates.add(d);
+  // Susun colorDemands dari permintaanList (menggabungkan baris kodeProduk + warna yang sama)
+  const colorDemandMap = new Map<string, ColorDemandRow>();
+  for (const p of permintaanList) {
+    const rawKode = (p.kodeProduk || "").trim().toUpperCase();
+    const rawWarna = (p.warna || "").trim().toUpperCase();
+    if (!rawWarna && !rawKode) continue;
+    const key = `${rawKode}|${rawWarna}`;
+    const existing = colorDemandMap.get(key) ?? {
+      id: `clr_${key}`,
+      kodeProduk: rawKode,
+      warna: rawWarna,
+      qtyBySize: {},
+    };
+    const sz = p.ukuran.trim().toUpperCase();
+    existing.qtyBySize[sz] = (existing.qtyBySize[sz] ?? 0) + Math.max(0, p.jumlah);
+    colorDemandMap.set(key, existing);
   }
-  for (let delta = -2; delta <= 2; delta++) {
-    const k = estK + delta;
-    if (k >= 1 && k <= maxReasonableK) kCandidates.add(k);
-  }
-  kCandidates.add(1);
+  const colorDemands = Array.from(colorDemandMap.values());
 
-  const sortedKs = Array.from(kCandidates)
-    .sort((a, b) => Math.abs(a - estK) - Math.abs(b - estK))
-    .slice(0, 6);
-
-  const probeCache = new Map<number, ReturnType<typeof packTubularRowBlocks>>();
-  for (const k of sortedKs) {
-    probeCache.set(
-      k,
-      packTubularRowBlocks(designItems, makeKMap(k), foldPairs, gsConfig, true),
-    );
-  }
-
-  const valid = Array.from(probeCache.entries()).filter(
-    ([, p]) => p.result.unplacedItemIds.length === 0,
-  );
-  const inRange = valid.filter(
-    ([, p]) =>
-      p.result.totalLengthCm >= minLengthCm &&
-      p.result.totalLengthCm <= maxLengthCm,
+  const { plan: steppedPlan } = await planSteppedZonesTubular(
+    designItems,
+    foldPairs,
+    allLookupItemsById,
+    gsConfig,
+    {
+      minLengthCm,
+      maxLengthCm,
+      allowSplit2: true,
+      tubularMode: true,
+      ...(colorDemands.length > 0 ? { colorDemands } : {}),
+    },
   );
 
-  let chosenMap = makeKMap(1);
-  let stacks = Math.max(1, activeGcd);
-  let bestPack =
-    probeCache.get(1) ??
-    packTubularRowBlocks(designItems, makeKMap(1), foldPairs, gsConfig, true);
-
-  if (inRange.length > 0) {
-    inRange.sort((a, b) => {
-      const effDiff = b[1].result.efficiencyPercent - a[1].result.efficiencyPercent;
-      if (Math.abs(effDiff) >= 1.5) return effDiff;
-      const extraA = Math.ceil(activeGcd / a[0]) * a[0] - activeGcd;
-      const extraB = Math.ceil(activeGcd / b[0]) * b[0] - activeGcd;
-      return (
-        extraA - extraB ||
-        b[1].result.efficiencyPercent - a[1].result.efficiencyPercent
-      );
-    });
-    const chosenK = inRange[0][0];
-    chosenMap = makeKMap(chosenK);
-    stacks = Math.max(1, Math.ceil(activeGcd / chosenK));
-    bestPack = inRange[0][1];
-  } else {
-    const underMax = valid.filter(
-      ([, p]) => p.result.totalLengthCm <= maxLengthCm,
-    );
-    if (underMax.length > 0) {
-      underMax.sort((a, b) => b[1].result.totalLengthCm - a[1].result.totalLengthCm);
-      const chosenK = underMax[0][0];
-      chosenMap = makeKMap(chosenK);
-      stacks = Math.max(1, Math.ceil(activeGcd / chosenK));
-      bestPack = underMax[0][1];
-    } else if (bestPack.result.totalLengthCm > maxLengthCm && maxPatternDemand >= 2) {
-      // 1 unit rasio FPB > maxLengthCm (mis. XL: 5, L: 8 -> 677 cm): skalakan proporsional ke S gelaran agar <= maxLengthCm!
-      const totalAllArea = items.reduce(
-        (s, it) => s + (patternDemandById.get(it.id) ?? 1) * it.wCm * it.hCm,
-        0,
-      );
-      const estS = Math.max(
-        2,
-        Math.ceil(totalAllArea / Math.max(1, printableW * targetMidCm * 0.92)),
-      );
-      const sCandidates = new Set<number>();
-      for (let d = -1; d <= 3; d++) {
-        const s = estS + d;
-        if (s >= 2 && s <= maxPatternDemand) sCandidates.add(s);
-      }
-      sCandidates.add(2);
-
-      let bestScaled: {
-        map: Map<string, number>;
-        s: number;
-        pack: ReturnType<typeof packTubularRowBlocks>;
-      } | null = null;
-
-      for (const sTry of Array.from(sCandidates).sort((a, b) => a - b)) {
-        const sMap = buildScaledMapForStacks(items, patternDemandById, sTry);
-        const packed = packTubularRowBlocks(designItems, sMap, foldPairs, gsConfig, true);
-        if (packed.result.unplacedItemIds.length > 0) continue;
-        if (packed.result.totalLengthCm <= maxLengthCm) {
-          if (
-            !bestScaled ||
-            (packed.result.totalLengthCm >= minLengthCm &&
-              bestScaled.pack.result.totalLengthCm < minLengthCm) ||
-            (packed.result.totalLengthCm >= minLengthCm ===
-              bestScaled.pack.result.totalLengthCm >= minLengthCm &&
-              packed.result.efficiencyPercent > bestScaled.pack.result.efficiencyPercent)
-          ) {
-            bestScaled = { map: sMap, s: sTry, pack: packed };
-          }
-        }
-      }
-
-      if (bestScaled) {
-        chosenMap = bestScaled.map;
-        stacks = bestScaled.s;
-        bestPack = bestScaled.pack;
-      }
-    }
+  const primaryBatch = steppedPlan.batches[0];
+  if (!primaryBatch) {
+    throw new Error("Gagal menyusun layout Gelar Bertingkat untuk kain Tubular.");
   }
 
-  const placedItems: SavedLayoutItem[] = bestPack.result.placedItems.map((p) => {
+  const placedItems: SavedLayoutItem[] = primaryBatch.result.placedItems.map((p) => {
     let sourceId = p.itemId;
     let clipHalf: "left" | "right" | undefined;
     if (sourceId.endsWith("__L")) {
@@ -801,6 +727,10 @@ export async function packAgentMarker(
       fileName: src?.fileName ?? p.fileName,
       ...(src?.idDesignPola ? { idDesignPola: src.idDesignPola } : {}),
       ...(src?.partId !== undefined ? { partId: src.partId } : {}),
+      ...(src?.partLabel ? { partLabel: src.partLabel } : {}),
+      ...(src?.removeSubStaticId !== undefined
+        ? { removeSubStaticId: src.removeSubStaticId }
+        : {}),
       sheetIndex: 0,
       xCm: p.xCm,
       yCm: p.yCm,
@@ -812,38 +742,85 @@ export async function packAgentMarker(
     };
   });
 
-  const colorInfo = computeColorBreakdown(
-    items,
-    chosenMap,
-    permintaanList,
-    true,
-  );
-  const finalStacks = colorInfo ? colorInfo.totalStacksAllColors : stacks;
-  const fabricLayers = finalStacks * 2;
-  const totalKainMeter = Number(
-    ((bestPack.result.totalLengthCm * finalStacks) / 100).toFixed(2),
-  );
-  const prod = computeAccurateProduction(items, chosenMap, finalStacks, true);
-  const finalHasil = colorInfo ? colorInfo.totalProducedPcs : prod.hasilSet;
-  const finalCadangan = colorInfo ? colorInfo.totalExtraPcs : prod.cadanganSet;
-  let totalPatternsOnTable = 0;
-  for (const q of chosenMap.values()) totalPatternsOnTable += q;
-  const finalBatchDetail = colorInfo
-    ? `${totalPatternsOnTable} pola di meja (${colorInfo.colorSummaryLine}) · Total ${finalHasil} pcs (+${finalCadangan} cadangan)`
-    : prod.batchDetail;
+  // Susun totalGelaranByColor, cadanganStok (dengan ukuran!), dan targetStok (dengan idPermintaan!)
+  const hasColor = permintaanList.some((p) => p.warna.length > 0);
+  const totalGelaranByColor: TotalGelaranByColor[] = [];
+  const cadanganStok: CadanganStokEntry[] = [];
+  const targetStok: TargetStokEntry[] = permintaanList.map((p) => ({
+    ...(p.idPermintaan ? { idPermintaan: p.idPermintaan } : {}),
+    kodeProduk: p.kodeProduk,
+    kategoriSlug: p.kategoriSlug,
+    warna: p.warna,
+    ukuran: p.ukuran,
+    jumlah: p.jumlah,
+  }));
+
+  if (hasColor && primaryBatch.productionReport?.byColor) {
+    // Meta (kodePola, kategoriSlug) per ukuran untuk mapping cadanganStok
+    const metaBySize = new Map<string, { kodePola: string; kategoriSlug: string }>();
+    for (const p of permintaanList) {
+      const sz = p.ukuran.trim().toUpperCase();
+      if (!metaBySize.has(sz)) {
+        metaBySize.set(sz, {
+          kodePola: p.kodePola,
+          kategoriSlug: p.kategoriSlug,
+        });
+      }
+    }
+
+    const gelaranByWarna = new Map<string, number>();
+    for (const c of primaryBatch.productionReport.byColor) {
+      // Ambil nama warna asli (hilangkan awalan KODE jika formatnya "LSP (PUTIH)")
+      const mWarna = c.warna.match(/\(([^)]+)\)\s*$/);
+      const plainWarna = mWarna ? mWarna[1].trim().toUpperCase() : c.warna;
+      gelaranByWarna.set(
+        plainWarna,
+        (gelaranByWarna.get(plainWarna) ?? 0) + c.totalGelaran,
+      );
+
+      for (const cp of c.cadanganPcsDetail) {
+        const mCad = cp.match(/^([A-Za-z0-9]+)\s*:\s*\+(\d+)/i);
+        if (!mCad) continue;
+        const sz = mCad[1].trim().toUpperCase();
+        const jml = Number(mCad[2]) || 0;
+        if (jml <= 0) continue;
+        const meta = metaBySize.get(sz) ?? { kodePola: "", kategoriSlug: "" };
+        cadanganStok.push({
+          kodePola: meta.kodePola,
+          kategoriSlug: meta.kategoriSlug,
+          ukuran: sz,
+          jumlah: jml,
+          warna: plainWarna,
+        });
+      }
+    }
+    for (const [warna, jumlahGelaran] of gelaranByWarna.entries()) {
+      totalGelaranByColor.push({ warna, jumlahGelaran });
+    }
+  }
+
+  const finalStacks = steppedPlan.totalStacks;
+  const fabricLayers = steppedPlan.totalFabricLayers ?? finalStacks * 2;
+  const totalKainMeter = Number((steppedPlan.totalFabricCm / 100).toFixed(2));
+  const prodRep = primaryBatch.productionReport;
+  const finalHasil = prodRep?.pcsJadi ?? primaryBatch.setsPerLayer;
+  const finalCadangan = prodRep?.sisaBagian ?? 0;
 
   return {
-    totalLengthCm: bestPack.result.totalLengthCm,
-    totalLengthMeter: bestPack.result.totalLengthMeter,
+    totalLengthCm: primaryBatch.result.totalLengthCm,
+    totalLengthMeter: primaryBatch.result.totalLengthMeter,
     totalItemsPlaced: placedItems.length,
     unplaced: [],
     computeTimeMs: Math.round(performance.now() - started),
-    ...(colorInfo
+    ...(hasColor
       ? {
-          totalGelaranByColor: colorInfo.totalGelaranByColor,
-          cadanganStok: colorInfo.cadanganStok,
-          targetStok: colorInfo.targetStok,
+          totalGelaranByColor,
+          cadanganStok,
+          targetStok,
         }
+      : {}),
+    ...(primaryBatch.efficiencySuggestion
+      ? { efficiencySuggestion: primaryBatch.efficiencySuggestion }
       : {}),
     layout: {
       design: [],
@@ -852,20 +829,26 @@ export async function packAgentMarker(
       topBottomMarginCm: packConfig.topBottomMarginCm,
       gapCm: packConfig.gapCm,
       allowRotation: false,
-      totalLengthCm: bestPack.result.totalLengthCm,
+      totalLengthCm: primaryBatch.result.totalLengthCm,
       totalItemsPlaced: placedItems.length,
       placedItems,
       isTurbular: true,
-      efficiencyPercent: bestPack.result.efficiencyPercent,
+      efficiencyPercent: primaryBatch.result.efficiencyPercent,
       totalGelaran: finalStacks,
       totalLapis: fabricLayers,
       totalKainMeter,
       hasilSet: finalHasil,
       cadanganSet: finalCadangan,
-      targetSummary,
-      batchDetail: finalBatchDetail,
-      ...(colorInfo
-        ? { totalGelaranPerWarna: colorInfo.totalGelaranByColor }
+      targetSummary: steppedPlan.baseSummaryText,
+      batchDetail: primaryBatch.summaryText,
+      ...(hasColor ? { totalGelaranPerWarna: totalGelaranByColor } : {}),
+      ...(primaryBatch.zones ? { zones: primaryBatch.zones } : {}),
+      ...(primaryBatch.spreadingSteps
+        ? { spreadingSteps: primaryBatch.spreadingSteps }
+        : {}),
+      ...(prodRep ? { productionReport: prodRep } : {}),
+      ...(primaryBatch.efficiencySuggestion
+        ? { efficiencySuggestion: primaryBatch.efficiencySuggestion }
         : {}),
     },
   };

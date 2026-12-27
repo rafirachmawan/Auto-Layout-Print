@@ -104,6 +104,9 @@ function startSocket(): Socket | null {
           ...(result.totalGelaran ? { totalGelaran: result.totalGelaran } : {}),
           ...(result.cadanganStok ? { cadanganStok: result.cadanganStok } : {}),
           ...(result.targetStok ? { targetStok: result.targetStok } : {}),
+          ...(result.efficiencySuggestion
+            ? { efficiencySuggestion: result.efficiencySuggestion }
+            : {}),
           layout: result.layout,
         });
       } catch (err) {

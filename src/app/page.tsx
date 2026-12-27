@@ -52,9 +52,13 @@ import {
 } from "@/lib/units";
 import {
   CdrSourceRef,
+  ColorDemandRow,
   DesignItem,
+  EfficiencySuggestion,
   GangSheetConfig,
   MarkerPlan,
+  MarkerProductionReport,
+  MarkerZone,
   PackableItem,
   PackingResult,
   PdfSourceRef,
@@ -107,6 +111,10 @@ interface SavedLayoutPayload {
   cadanganSet?: number;
   targetSummary?: string;
   batchDetail?: string;
+  zones?: MarkerZone[];
+  spreadingSteps?: string[];
+  productionReport?: MarkerProductionReport;
+  efficiencySuggestion?: EfficiencySuggestion;
 }
 
 function extractSavedLayout(raw: unknown): SavedLayoutPayload | null {
@@ -197,6 +205,31 @@ function extractSavedLayout(raw: unknown): SavedLayoutPayload | null {
             ...(typeof p.batchDetail === "string"
               ? { batchDetail: p.batchDetail }
               : {}),
+            ...(Array.isArray(p.zones)
+              ? { zones: p.zones as MarkerZone[] }
+              : {}),
+            ...(Array.isArray(p.spreadingSteps)
+              ? { spreadingSteps: p.spreadingSteps as string[] }
+              : {}),
+            ...(p.productionReport && typeof p.productionReport === "object"
+              ? {
+                  productionReport:
+                    p.productionReport as MarkerProductionReport,
+                }
+              : {}),
+            ...(p.efficiencySuggestion &&
+            typeof p.efficiencySuggestion === "object"
+              ? {
+                  efficiencySuggestion:
+                    p.efficiencySuggestion as EfficiencySuggestion,
+                }
+              : obj.efficiencySuggestion &&
+                  typeof obj.efficiencySuggestion === "object"
+                ? {
+                    efficiencySuggestion:
+                      obj.efficiencySuggestion as EfficiencySuggestion,
+                  }
+                : {}),
           };
         }
       }
@@ -258,13 +291,16 @@ export default function HomePage() {
   const [markerMode, setMarkerMode] = useState(false);
   const [markerAllowSplit2, setMarkerAllowSplit2] = useState(true);
   const [markerBatchStrategy, setMarkerBatchStrategy] =
-    useState<MarkerBatchStrategy>("single_batch");
+    useState<MarkerBatchStrategy>("stepped_zones");
   const [markerTubularMode, setMarkerTubularMode] = useState(true);
   const [markerMinLengthCm, setMarkerMinLengthCm] = useState(500);
   const [markerMaxLengthCm, setMarkerMaxLengthCm] = useState(600);
   const [markerPlan, setMarkerPlan] = useState<MarkerPlan | null>(null);
   const [markerBatchIndex, setMarkerBatchIndex] = useState(0);
   const [markerVirtualItems, setMarkerVirtualItems] = useState<DesignItem[]>([]);
+  const [markerColorDemands, setMarkerColorDemands] = useState<ColorDemandRow[]>(
+    [],
+  );
   const [isPlanningMarker, setIsPlanningMarker] = useState(false);
   const [markerProgress, setMarkerProgress] = useState<string | null>(null);
   const [namaLayout, setNamaLayout] = useState<string>("");
@@ -826,6 +862,67 @@ export default function HomePage() {
         const orders = Array.isArray(rawParsed) ? rawParsed : [rawParsed];
         const savedLayout = extractSavedLayout(rawParsed);
 
+        // Ekstrak daftar permintaan per warna + kodeProduk jika ada di payload BE AJT (`pola[].permintaan[]`) atau output `.agent` (`targetStok[]`)
+        const extractedColorMap = new Map<
+          string,
+          { kodeProduk: string; warna: string; qtyBySize: Record<string, number> }
+        >();
+        const pushColorEntry = (
+          kodeRaw: unknown,
+          warnaRaw: unknown,
+          ukuranRaw: unknown,
+          jumlahRaw: unknown,
+        ) => {
+          const kodeProduk =
+            typeof kodeRaw === "string" ? kodeRaw.trim().toUpperCase() : "";
+          const warna =
+            typeof warnaRaw === "string" ? warnaRaw.trim().toUpperCase() : "";
+          const ukuran =
+            typeof ukuranRaw === "string" ? ukuranRaw.trim().toUpperCase() : "";
+          const jumlah = Math.round(Number(jumlahRaw) || 0);
+          if ((!warna && !kodeProduk) || !ukuran || jumlah <= 0) return;
+          const key = `${kodeProduk}|${warna}`;
+          const cur = extractedColorMap.get(key) ?? {
+            kodeProduk,
+            warna,
+            qtyBySize: {},
+          };
+          cur.qtyBySize[ukuran] = (cur.qtyBySize[ukuran] ?? 0) + jumlah;
+          extractedColorMap.set(key, cur);
+        };
+        if (rawParsed && typeof rawParsed === "object") {
+          const root = rawParsed as Record<string, unknown>;
+          if (Array.isArray(root.targetStok)) {
+            for (const ts of root.targetStok) {
+              if (ts && typeof ts === "object") {
+                const o = ts as Record<string, unknown>;
+                pushColorEntry(o.kodeProduk, o.warna, o.ukuran, o.jumlah);
+              }
+            }
+          }
+          if (extractedColorMap.size === 0 && Array.isArray(root.pola)) {
+            for (const p of root.pola) {
+              if (p && typeof p === "object" && Array.isArray((p as Record<string, unknown>).permintaan)) {
+                for (const pm of (p as Record<string, unknown>).permintaan as Array<Record<string, unknown>>) {
+                  pushColorEntry(pm.kodeProduk, pm.warna, pm.ukuran, pm.jumlah);
+                }
+              }
+            }
+          }
+        }
+        if (extractedColorMap.size > 0) {
+          setMarkerColorDemands(
+            Array.from(extractedColorMap.values()).map((entry, i) => ({
+              id: `json_clr_${Date.now()}_${i}`,
+              kodeProduk: entry.kodeProduk,
+              warna: entry.warna,
+              qtyBySize: entry.qtyBySize,
+            })),
+          );
+        } else {
+          setMarkerColorDemands([]);
+        }
+
         setProcessingMessage(
           'Mencocokkan QR Code di CorelDRAW & menghapus QR...'
         );
@@ -841,6 +938,7 @@ export default function HomePage() {
           items?: Array<{
             kodeDesign: string;
             kodeBagian: string;
+            partLabel?: string;
             linkDesign?: string;
             qty: number;
             fileName: string;
@@ -886,6 +984,7 @@ export default function HomePage() {
           if (entry.linkDesign) {
             linkByItemId.set(itemId, entry.linkDesign.trim());
           }
+          const sizeMatch = entry.kodeBagian.match(/^([A-Za-z0-9]+)_bagian\d+/i);
           processed.push({
             id: itemId,
             fileName: entry.fileName,
@@ -894,6 +993,8 @@ export default function HomePage() {
             trimmedPx: trimmed.trimmedPx,
             trimBox: trimmed.trimBox,
             targetCm: { w: defaultW, h: defaultH },
+            sizeGroup: sizeMatch ? sizeMatch[1].toUpperCase() : undefined,
+            partLabel: entry.partLabel,
             qty: Math.max(1, entry.qty),
             lockOrientation: false,
             manualRotationDeg: 0,
@@ -1168,6 +1269,19 @@ export default function HomePage() {
                       splitItems: Array.from(splitSourceIds)
                         .map((id) => virtualItemsMap.get(id)?.fileName)
                         .filter((n): n is string => Boolean(n)),
+                      ...(savedLayout.zones ? { zones: savedLayout.zones } : {}),
+                      ...(savedLayout.spreadingSteps
+                        ? { spreadingSteps: savedLayout.spreadingSteps }
+                        : {}),
+                      ...(savedLayout.productionReport
+                        ? { productionReport: savedLayout.productionReport }
+                        : {}),
+                      ...(savedLayout.efficiencySuggestion
+                        ? {
+                            efficiencySuggestion:
+                              savedLayout.efficiencySuggestion,
+                          }
+                        : {}),
                       result: savedResult,
                     },
                   ],
@@ -1747,6 +1861,8 @@ export default function HomePage() {
         allowSplit2: markerAllowSplit2,
         tubularMode: markerTubularMode,
         batchStrategy: markerBatchStrategy,
+        colorDemands:
+          markerColorDemands.length > 0 ? markerColorDemands : undefined,
         onProgress: setMarkerProgress,
       });
       setMarkerPlan(plan);
@@ -1770,7 +1886,111 @@ export default function HomePage() {
     markerTubularMode,
     markerMinLengthCm,
     markerMaxLengthCm,
+    markerColorDemands,
   ]);
+
+  const handleChangeMarkerColorDemands = useCallback(
+    (rows: ColorDemandRow[]) => {
+      setMarkerColorDemands(rows);
+      if (rows.length === 0) return;
+      const totalBySize = new Map<string, number>();
+      for (const r of rows) {
+        for (const [sz, qty] of Object.entries(r.qtyBySize)) {
+          const k = sz.trim().toUpperCase();
+          totalBySize.set(k, (totalBySize.get(k) ?? 0) + Math.max(0, Math.round(Number(qty) || 0)));
+        }
+      }
+      setItems((prev) =>
+        prev.map((it) => {
+          const sg =
+            it.sizeGroup?.trim().toUpperCase() ||
+            it.fileName.match(/^([A-Za-z0-9]+)_bagian\d+/i)?.[1]?.toUpperCase() ||
+            "ALL";
+          const tot = totalBySize.get(sg);
+          if (tot !== undefined && tot > 0) {
+            return { ...it, qty: tot };
+          }
+          return it;
+        }),
+      );
+    },
+    [],
+  );
+
+  const handleApplyEfficiencySuggestion = useCallback(
+    async (suggestion: EfficiencySuggestion) => {
+      const addBySize = new Map<string, number>();
+      for (const a of suggestion.additions) {
+        const k = a.ukuran.trim().toUpperCase();
+        addBySize.set(k, (addBySize.get(k) ?? 0) + a.tambah);
+      }
+      const nextItems = items.map((it) => {
+        const sg =
+          it.sizeGroup?.trim().toUpperCase() ||
+          it.fileName.match(/^([A-Za-z0-9]+)_bagian\d+/i)?.[1]?.toUpperCase() ||
+          "";
+        const add = addBySize.get(sg) ?? 0;
+        return add > 0 ? { ...it, qty: it.qty + add } : it;
+      });
+      setItems(nextItems);
+
+      // Sinkronkan juga daftar Order per Warna jika sedang aktif
+      let nextColorDemands = markerColorDemands;
+      if (markerColorDemands.length > 0) {
+        nextColorDemands = markerColorDemands.map((r) => ({
+          ...r,
+          qtyBySize: { ...r.qtyBySize },
+        }));
+        for (const [sz, add] of addBySize.entries()) {
+          if (add <= 0) continue;
+          const targetIdx = nextColorDemands.findIndex(
+            (r) => (r.qtyBySize[sz] ?? 0) > 0,
+          );
+          const idx = targetIdx >= 0 ? targetIdx : nextColorDemands.length - 1;
+          nextColorDemands[idx].qtyBySize[sz] =
+            (nextColorDemands[idx].qtyBySize[sz] ?? 0) + add;
+        }
+        setMarkerColorDemands(nextColorDemands);
+      }
+
+      setIsPlanningMarker(true);
+      setMarkerProgress("Menerapkan saran optimasi 100%...");
+      try {
+        const { plan, virtualItems } = await planMarkerLayers(nextItems, config, {
+          minLengthCm: Math.max(100, markerMinLengthCm),
+          maxLengthCm: Math.max(markerMinLengthCm + 10, markerMaxLengthCm),
+          allowSplit2: markerAllowSplit2,
+          tubularMode: markerTubularMode,
+          batchStrategy: markerBatchStrategy,
+          colorDemands:
+            nextColorDemands.length > 0 ? nextColorDemands : undefined,
+          onProgress: setMarkerProgress,
+        });
+        setMarkerPlan(plan);
+        setMarkerVirtualItems(virtualItems);
+        setMarkerBatchIndex(0);
+      } catch (err) {
+        setUploadError(
+          err instanceof Error
+            ? err.message
+            : "Gagal menerapkan saran optimasi.",
+        );
+      } finally {
+        setIsPlanningMarker(false);
+        setMarkerProgress(null);
+      }
+    },
+    [
+      items,
+      config,
+      markerMinLengthCm,
+      markerMaxLengthCm,
+      markerAllowSplit2,
+      markerTubularMode,
+      markerBatchStrategy,
+      markerColorDemands,
+    ],
+  );
 
   const handleExportPdf = useCallback(async () => {
     setExportError(null);
@@ -1850,6 +2070,10 @@ export default function HomePage() {
       targetSummary: markerPlan.baseSummaryText,
       batchDetail: activeMarkerBatch.summaryText,
       producedSummary,
+      zones: activeMarkerBatch.zones,
+      spreadingSteps: activeMarkerBatch.spreadingSteps,
+      sisaDetail: activeMarkerBatch.productionReport?.sisaDetail,
+      efficiencySuggestion: activeMarkerBatch.efficiencySuggestion?.summaryText,
     };
   }, [markerMode, markerPlan, activeMarkerBatch]);
 
@@ -1967,6 +2191,8 @@ export default function HomePage() {
               setMarkerAllowSplit2(isTubular);
               if (!isTubular && markerBatchStrategy === "stepped_zones") {
                 setMarkerBatchStrategy("single_batch");
+              } else if (isTubular) {
+                setMarkerBatchStrategy("stepped_zones");
               }
               handleUpdateConfig({
                 sparrowRotationMode: isTubular ? "upright" : "free",
@@ -1988,6 +2214,9 @@ export default function HomePage() {
             isPlanningMarker={isPlanningMarker}
             markerProgress={markerProgress}
             onRunMarkerPlan={handleRunMarkerPlan}
+            markerColorDemands={markerColorDemands}
+            onChangeMarkerColorDemands={handleChangeMarkerColorDemands}
+            onApplyEfficiencySuggestion={handleApplyEfficiencySuggestion}
           />
         </div>
 

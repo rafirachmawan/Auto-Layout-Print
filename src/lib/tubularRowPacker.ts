@@ -84,6 +84,55 @@ function halfWidthOf(pair: FoldPair): number {
   return Math.max(pair.leftHalf.targetCm.w, pair.rightHalf.targetCm.w);
 }
 
+const upsideDownCache = new WeakMap<AlphaMask, boolean>();
+
+/**
+ * Mendeteksi apakah pola (lengan / badan) digambar terbalik 180° di file sumber (.cdr/.png),
+ * dengan membandingkan kepadatan piksel 22% atas vs 22% bawah:
+ * - Pada pola normal (bahu/kubah lengan di ATAS, ujung rata di BAWAH), 22% bawah jauh lebih padat.
+ * - Jika 22% bawah justru lebih kosong daripada 22% atas (selisih > 0.04), berarti pola terbalik.
+ * Menyamakan orientasi ini memastikan semua lengan/badan dalam 1 baris selalu rata & saling mengunci!
+ */
+function isSourceUpsideDown(item: DesignItem): boolean {
+  const mask = item.alphaMask;
+  if (!mask || mask.width < 4 || mask.height < 8) return false;
+  const cached = upsideDownCache.get(mask);
+  if (cached !== undefined) return cached;
+
+  const bandRows = Math.max(1, Math.floor(mask.height * 0.22));
+  const w = mask.width;
+  const totalBandPx = bandRows * w;
+  let topSolid = 0;
+  let botSolid = 0;
+
+  for (let y = 0; y < bandRows; y++) {
+    const topOff = y * w;
+    const botOff = (mask.height - 1 - y) * w;
+    for (let x = 0; x < w; x++) {
+      if (mask.data[topOff + x] === 1) topSolid++;
+      if (mask.data[botOff + x] === 1) botSolid++;
+    }
+  }
+
+  const topFill = topSolid / Math.max(1, totalBandPx);
+  const botFill = botSolid / Math.max(1, totalBandPx);
+  const flipped = botFill < topFill - 0.04;
+  upsideDownCache.set(mask, flipped);
+  return flipped;
+}
+
+function alignItemRot(item: DesignItem, targetRot: 0 | 180): 0 | 180 {
+  return isSourceUpsideDown(item) ? (targetRot === 180 ? 0 : 180) : targetRot;
+}
+
+function alignPairRot(pair: FoldPair, targetRot: 0 | 180): 0 | 180 {
+  return isSourceUpsideDown(pair.leftHalf)
+    ? targetRot === 180
+      ? 0
+      : 180
+    : targetRot;
+}
+
 /**
  * Memilih separuh yang tepat (`leftHalf` vs `rightHalf`) agar garis tengah pola (sisi potong belah-2)
  * selalu menempel persis pada tepi lipatan kain sarung (`left` atau `right`) untuk rotasi 0° atau 180°.
@@ -1068,18 +1117,100 @@ function applyAlternatingBodyFoldShift(
       if (splitIdx < 0) continue;
 
       const pair = foldPairs.get(r.middle[splitIdx].id)!;
-      const hw = halfWidthOf(pair);
+      const pairFoldW = pair.leftHalf.targetCm.w + pair.rightHalf.targetCm.w;
       const restMid = r.middle.filter((_, idx) => idx !== splitIdx);
       const usedW =
-        2 * hw +
+        pairFoldW +
         restMid.reduce((s, it) => s + it.targetCm.w, 0) +
         (restMid.length + 1) * gap;
-      if (usedW <= printableW + 0.15) {
+      if (usedW <= printableW + 0.25) {
         out[i] = {
           ...r,
           leftFold: pair,
           rightFold: pair,
           middle: restMid,
+          usedWidthCm: usedW,
+        };
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Selang-seling murni baris badan `Utuh (A + B) <-> Belah Tepi (½B + A + ½B)`:
+ * Berbeda dari `applyAlternatingBodyFoldShift`, fungsi ini juga MENGEMBALIKAN baris yang
+ * sebelumnya sudah terbelah ke bentuk `Utuh` bila gilirannya `Utuh`, sehingga 2 baris badan
+ * berurutan TIDAK PERNAH bertabrakan bahu-ketemu-bahu (hemat ±4–8 cm per sambungan)!
+ */
+function applyStrictAlternatingBodyFold(
+  rows: RowBlueprint[],
+  foldPairs: Map<string, FoldPair>,
+  allItemById: Map<string, DesignItem>,
+  printableW: number,
+  gap: number,
+  startShifted: boolean,
+): RowBlueprint[] {
+  const out = [...rows];
+  let bodyRowCounter = 0;
+
+  for (let i = 0; i < out.length; i++) {
+    const r = out[i];
+    if (
+      r.category !== "body" ||
+      r.singleFold ||
+      r.sideStack ||
+      r.flankFoldStack ||
+      r.oppositeFoldStack
+    ) {
+      continue;
+    }
+
+    const isCurrentlyFolded = Boolean(
+      r.leftFold && r.rightFold && r.leftFold.sourceId === r.rightFold.sourceId,
+    );
+    const shouldShift = (bodyRowCounter % 2 === 1) !== startShifted;
+    bodyRowCounter++;
+
+    if (shouldShift && !isCurrentlyFolded && r.middle.length >= 2) {
+      let splitIdx = -1;
+      let minW = Infinity;
+      for (let m = 0; m < r.middle.length; m++) {
+        if (foldPairs.has(r.middle[m].id) && r.middle[m].targetCm.w < minW) {
+          minW = r.middle[m].targetCm.w;
+          splitIdx = m;
+        }
+      }
+      if (splitIdx < 0) continue;
+      const pair = foldPairs.get(r.middle[splitIdx].id)!;
+      const pairFoldW = pair.leftHalf.targetCm.w + pair.rightHalf.targetCm.w;
+      const restMid = r.middle.filter((_, idx) => idx !== splitIdx);
+      const usedW =
+        pairFoldW +
+        restMid.reduce((s, it) => s + it.targetCm.w, 0) +
+        (restMid.length + 1) * gap;
+      if (usedW <= printableW + 0.25) {
+        out[i] = {
+          ...r,
+          leftFold: pair,
+          rightFold: pair,
+          middle: restMid,
+          usedWidthCm: usedW,
+        };
+      }
+    } else if (!shouldShift && isCurrentlyFolded && r.leftFold) {
+      const origItem = allItemById.get(r.leftFold.sourceId);
+      if (!origItem) continue;
+      const newMid = [...r.middle, origItem];
+      const usedW =
+        newMid.reduce((s, it) => s + it.targetCm.w, 0) +
+        Math.max(0, newMid.length - 1) * gap;
+      if (usedW <= printableW + 0.15) {
+        out[i] = {
+          ...r,
+          leftFold: undefined,
+          rightFold: undefined,
+          middle: newMid,
           usedWidthCm: usedW,
         };
       }
@@ -1109,15 +1240,23 @@ function buildRowInstanceSpecs(
 
   if (row.flankFoldStack && row.middle.length === 1) {
     const body = row.middle[0];
+    const bodyRot = alignItemRot(body, rot);
     const bodyX =
       leftEdgeX + Math.max(0, (rightEdgeX - leftEdgeX - body.targetCm.w) * 0.5);
-    specs.push({ item: body, xCm: bodyX, localYCm: 0, rot, tag: "whole" });
+    specs.push({
+      item: body,
+      xCm: bodyX,
+      localYCm: 0,
+      rot: bodyRot,
+      tag: "whole",
+    });
 
     let curLY = 0;
     let curRY = 0;
     for (let i = 0; i < row.flankFoldStack.items.length; i++) {
       const pair = row.flankFoldStack.items[i];
-      const sRot: 0 | 180 = i % 2 === 1 ? (rot === 0 ? 180 : 0) : rot;
+      const baseRot: 0 | 180 = i % 2 === 1 ? (rot === 0 ? 180 : 0) : rot;
+      const sRot = alignPairRot(pair, baseRot);
       const lItem = pickFoldHalfForEdge(pair, "left", sRot);
       const rItem = pickFoldHalfForEdge(pair, "right", sRot);
       specs.push({
@@ -1144,9 +1283,16 @@ function buildRowInstanceSpecs(
 
   if (row.sideStack && row.middle.length === 1) {
     const body = row.middle[0];
+    const bodyRot = alignItemRot(body, rot);
     const stackOnRight = row.sideStack.side === "right";
     const bodyX = stackOnRight ? leftEdgeX : rightEdgeX - body.targetCm.w;
-    specs.push({ item: body, xCm: bodyX, localYCm: 0, rot, tag: "whole" });
+    specs.push({
+      item: body,
+      xCm: bodyX,
+      localYCm: 0,
+      rot: bodyRot,
+      tag: "whole",
+    });
 
     const colLeft = stackOnRight
       ? leftEdgeX + body.targetCm.w + gap
@@ -1160,7 +1306,8 @@ function buildRowInstanceSpecs(
     for (let i = 0; i < row.sideStack.items.length; i++) {
       const sItem = row.sideStack.items[i];
       const sX = colLeft + Math.max(0, (colW - sItem.targetCm.w) * 0.5);
-      const sRot: 0 | 180 = i % 2 === 1 ? (rot === 0 ? 180 : 0) : rot;
+      const baseRot: 0 | 180 = i % 2 === 1 ? (rot === 0 ? 180 : 0) : rot;
+      const sRot = alignItemRot(sItem, baseRot);
       specs.push({
         item: sItem,
         xCm: sX,
@@ -1177,13 +1324,15 @@ function buildRowInstanceSpecs(
   let corRight = rightEdgeX;
 
   if (row.leftFold && row.rightFold) {
-    const lItem = pickFoldHalfForEdge(row.leftFold, "left", rot);
-    const rItem = pickFoldHalfForEdge(row.rightFold, "right", rot);
+    const lRot = alignPairRot(row.leftFold, rot);
+    const rRot = alignPairRot(row.rightFold, rot);
+    const lItem = pickFoldHalfForEdge(row.leftFold, "left", lRot);
+    const rItem = pickFoldHalfForEdge(row.rightFold, "right", rRot);
     specs.push({
       item: lItem,
       xCm: leftEdgeX,
       localYCm: 0,
-      rot,
+      rot: lRot,
       tag: "foldL",
       foldSourceId: row.leftFold.sourceId,
     });
@@ -1191,7 +1340,7 @@ function buildRowInstanceSpecs(
       item: rItem,
       xCm: rightEdgeX - rItem.targetCm.w,
       localYCm: 0,
-      rot,
+      rot: rRot,
       tag: "foldR",
       foldSourceId: row.rightFold.sourceId,
     });
@@ -1201,7 +1350,8 @@ function buildRowInstanceSpecs(
     // Baris kombo 1-sisi lipatan badan + tumpukan separuh lengan di tepi seberang (mis. 28 + 56 + 21.5 = 105.5 cm)
     const sfSide = forceSingleFoldSide ?? row.singleFold.side;
     const oppSide: "left" | "right" = sfSide === "left" ? "right" : "left";
-    const fItem = pickFoldHalfForEdge(row.singleFold.pair, sfSide, rot);
+    const sfRot = alignPairRot(row.singleFold.pair, rot);
+    const fItem = pickFoldHalfForEdge(row.singleFold.pair, sfSide, sfRot);
     const maxOppW = Math.max(
       ...row.oppositeFoldStack.items.map((p) => halfWidthOf(p)),
     );
@@ -1214,7 +1364,13 @@ function buildRowInstanceSpecs(
     // 1) Badan tengah diletakkan pertama (index 0) agar jadi patokan turun vertikal di stackRowsTrueShape
     let curX = midStartX;
     for (const m of row.middle) {
-      specs.push({ item: m, xCm: curX, localYCm: 0, rot, tag: "whole" });
+      specs.push({
+        item: m,
+        xCm: curX,
+        localYCm: 0,
+        rot: alignItemRot(m, rot),
+        tag: "whole",
+      });
       curX += m.targetCm.w + gap;
     }
 
@@ -1223,7 +1379,7 @@ function buildRowInstanceSpecs(
       item: fItem,
       xCm: sfLeft,
       localYCm: 0,
-      rot,
+      rot: sfRot,
       tag: sfSide === "left" ? "foldL" : "foldR",
       foldSourceId: row.singleFold.pair.sourceId,
     });
@@ -1232,7 +1388,8 @@ function buildRowInstanceSpecs(
     let curY = 0;
     for (let k = 0; k < row.oppositeFoldStack.items.length; k++) {
       const p = row.oppositeFoldStack.items[k];
-      const sRot: 0 | 180 = k % 2 === 0 ? rot : rot === 180 ? 0 : 180;
+      const baseRot: 0 | 180 = k % 2 === 0 ? rot : rot === 180 ? 0 : 180;
+      const sRot = alignPairRot(p, baseRot);
       const oItem = pickFoldHalfForEdge(p, oppSide, sRot);
       specs.push({
         item: oItem,
@@ -1247,13 +1404,14 @@ function buildRowInstanceSpecs(
     return specs;
   } else if (row.singleFold) {
     const side = forceSingleFoldSide ?? row.singleFold.side;
-    const fItem = pickFoldHalfForEdge(row.singleFold.pair, side, rot);
+    const sfRot = alignPairRot(row.singleFold.pair, rot);
+    const fItem = pickFoldHalfForEdge(row.singleFold.pair, side, sfRot);
     if (side === "left") {
       specs.push({
         item: fItem,
         xCm: leftEdgeX,
         localYCm: 0,
-        rot,
+        rot: sfRot,
         tag: "foldL",
         foldSourceId: row.singleFold.pair.sourceId,
       });
@@ -1263,7 +1421,7 @@ function buildRowInstanceSpecs(
         item: fItem,
         xCm: rightEdgeX - fItem.targetCm.w,
         localYCm: 0,
-        rot,
+        rot: sfRot,
         tag: "foldR",
         foldSourceId: row.singleFold.pair.sourceId,
       });
@@ -1282,7 +1440,13 @@ function buildRowInstanceSpecs(
 
   let curX = startX;
   for (const m of row.middle) {
-    specs.push({ item: m, xCm: curX, localYCm: 0, rot, tag: "whole" });
+    specs.push({
+      item: m,
+      xCm: curX,
+      localYCm: 0,
+      rot: alignItemRot(m, rot),
+      tag: "whole",
+    });
     curX += m.targetCm.w + gap;
   }
 
@@ -1373,12 +1537,26 @@ function stackRowsTrueShape(
   for (let ri = 0; ri < rows.length; ri++) {
     const row = rows[ri];
     const prefFirst: 0 | 180 =
-      tieBreakRot === "alt" ? (prevRowRot === 180 ? 0 : 180) : tieBreakRot;
+      row.category === "sleeve" && row.singleFold
+        ? row.singleFold.isSecondOfPair
+          ? 0
+          : 180
+        : tieBreakRot === "alt"
+          ? prevRowRot === 180
+            ? 0
+            : 180
+          : tieBreakRot;
     const altTie: 0 | 180 = prefFirst === 180 ? 0 : 180;
     const preferredRots: Array<0 | 180> =
       ri === 0 && firstRowRot !== undefined
-        ? [firstRowRot]
-        : [prefFirst, altTie];
+        ? row.category === "sleeve" && row.singleFold && !row.singleFold.isSecondOfPair
+          ? [180]
+          : [firstRowRot]
+        : row.category === "sleeve" && row.singleFold
+          ? row.singleFold.isSecondOfPair
+            ? [0]
+            : [180]
+          : [prefFirst, altTie];
 
     let bestChoice: {
       specs: RowInstanceSpec[];
@@ -2050,6 +2228,24 @@ export function packTubularRowBlocks(
     );
     candidates.push(sSameSizeAlt);
     candidates.push([...sSameSizeAlt].reverse());
+
+    // Strategi 8b: Selang-seling murni Utuh <-> Belah Tepi (0 bahu-ketemu-bahu) untuk semua kandidat utama!
+    const allItemById = new Map(activeItems.map((it) => [it.id, it]));
+    const strictSources = [s1, s3, s5, sSameSize];
+    for (const srcRows of strictSources) {
+      for (const startShifted of [false, true]) {
+        const strict = applyStrictAlternatingBodyFold(
+          srcRows,
+          foldPairs,
+          allItemById,
+          printableW,
+          gap,
+          startShifted,
+        );
+        candidates.push(strict);
+        candidates.push([...strict].reverse());
+      }
+    }
 
     // Strategi 9 (khusus deepOptimize): Selang-seling baris Lengan di antara baris Badan
     if (deepOptimize) {

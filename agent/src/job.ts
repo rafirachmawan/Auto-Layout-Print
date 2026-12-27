@@ -6,6 +6,7 @@ import { buildPackItem } from "./items";
 import { log } from "./logger";
 import { packAgentMarker } from "./marker";
 import { packWithSparrow } from "./sparrow";
+import type { EfficiencySuggestion } from "../../src/types/gangsheet";
 import type {
   AjtJobRequest,
   AjtPolaEntry,
@@ -36,6 +37,8 @@ export interface JobSuccess {
   cadanganStok?: CadanganStokEntry[];
   /** Target permintaan asli dari payload BE AJT */
   targetStok?: TargetStokEntry[];
+  /** Saran penambahan ukuran otomatis jika efisiensi < 100% */
+  efficiencySuggestion?: EfficiencySuggestion;
   /** Koordinat penempatan untuk disimpan di BE AJT agar PC .print 100% identik */
   layout: SavedLayout;
 }
@@ -332,6 +335,9 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
       : {}),
     ...(outcome.cadanganStok ? { cadanganStok: outcome.cadanganStok } : {}),
     ...(outcome.targetStok ? { targetStok: outcome.targetStok } : {}),
+    ...(outcome.efficiencySuggestion
+      ? { efficiencySuggestion: outcome.efficiencySuggestion }
+      : {}),
     layout: {
       ...outcome.layout,
       design: designs,

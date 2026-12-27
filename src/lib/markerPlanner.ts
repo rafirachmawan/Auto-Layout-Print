@@ -4,6 +4,7 @@ import { planSteppedZonesTubular } from "@/lib/steppedZonePlanner";
 import { compactTubularTrueShape } from "@/lib/tubularCompactor";
 import { type FoldPair, packTubularRowBlocks } from "@/lib/tubularRowPacker";
 import type {
+  ColorDemandRow,
   DesignItem,
   GangSheetConfig,
   MarkerBatch,
@@ -160,6 +161,8 @@ export interface PlanMarkerOptions {
   batchStrategy?: MarkerBatchStrategy;
   /** @deprecated gunakan batchStrategy: "free_part_mix" */
   freePartMix?: boolean;
+  /** Daftar permintaan per warna (opsional, untuk Gelar Bertingkat multi-warna) */
+  colorDemands?: ColorDemandRow[];
   onProgress?: (message: string) => void;
 }
 
@@ -175,6 +178,7 @@ export async function planMarkerLayers(
     tubularMode = true,
     batchStrategy,
     freePartMix = false,
+    colorDemands,
     onProgress,
   } = options;
   const resolvedStrategy: MarkerBatchStrategy =
@@ -506,6 +510,7 @@ export async function planMarkerLayers(
         maxLengthCm,
         allowSplit2,
         tubularMode,
+        colorDemands,
         onProgress,
       },
     );

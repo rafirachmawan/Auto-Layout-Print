@@ -13,7 +13,12 @@ import {
   pushGraphicsState,
   rgb,
 } from 'pdf-lib';
-import { DesignItem, GangSheetConfig, PackingResult } from '@/types/gangsheet';
+import {
+  DesignItem,
+  GangSheetConfig,
+  MarkerZone,
+  PackingResult,
+} from '@/types/gangsheet';
 import { CM_TO_PT, cmToPxAtDpi } from '@/lib/units';
 import { extractNamespacedSvg, parseSvgMetadata } from '@/lib/svgVector';
 
@@ -781,6 +786,14 @@ export interface MarkerPreviewSummary {
   batchDetail: string;
   /** Info jumlah hasil & cadangan (+X), mis. "52 set (+2 cadangan)" atau "50 set (pas)" */
   producedSummary?: string;
+  /** Daftar zona bertingkat (jika mode Gelar Bertingkat aktif) */
+  zones?: MarkerZone[];
+  /** Panduan urutan gelar tangga (jika mode Gelar Bertingkat aktif) */
+  spreadingSteps?: string[];
+  /** Rincian sisa bagian (mis. ["XL Badan: +2 bagian", "XL Lengan: +10 bagian"]) */
+  sisaDetail?: string[];
+  /** Saran penambahan ukuran otomatis jika efisiensi < 100% */
+  efficiencySuggestion?: string;
 }
 
 /**
@@ -823,18 +836,107 @@ export async function exportPreviewOverviewPng(
   const sheetW = Math.round(config.rollWidthCm * pxPerCm);
   const sheetGapPx = Math.round(sheetGapCm * pxPerCm);
   const padX = 36;
-  const headerH = markerSummary ? 166 : 52;
-  const labelH = 26;
-  const padBottom = 32;
+  const zones = markerSummary?.zones ?? [];
+  const spreadingSteps = markerSummary?.spreadingSteps ?? [];
+  const sisaDetail = markerSummary?.sisaDetail ?? [];
+  const efficiencySuggestion = markerSummary?.efficiencySuggestion;
+  const hasZones = zones.length > 0;
+  const hasSteps = spreadingSteps.length > 0;
+  const hasSisaDetail = sisaDetail.length > 0;
+  const hasSuggestion = Boolean(efficiencySuggestion);
 
   const totalSheetsRowW =
     sheets.length * sheetW + (sheets.length - 1) * sheetGapPx;
+  const rightZoneAnnotW = hasZones ? 560 : 0;
   const minHeaderW = markerSummary ? 1140 : 640;
-  const canvasW = Math.max(minHeaderW, padX * 2 + totalSheetsRowW);
+  const canvasW = Math.max(
+    minHeaderW,
+    padX * 2 + totalSheetsRowW + rightZoneAnnotW
+  );
+
+  // Ukur tinggi baris tambahan untuk pill Zona & Urutan Gelar di header (auto-wrap)
+  const measureCanvas = document.createElement('canvas');
+  const mCtx = measureCanvas.getContext('2d');
+  const innerW = canvasW - padX * 2;
+
+  const layoutPills = (
+    labels: string[],
+    font: string,
+    padH: number,
+    gapX: number,
+    prefixW = 0
+  ): Array<Array<{ text: string; w: number; x: number }>> => {
+    if (labels.length === 0) return [];
+    if (mCtx) mCtx.font = font;
+    const rows: Array<Array<{ text: string; w: number; x: number }>> = [];
+    let curRow: Array<{ text: string; w: number; x: number }> = [];
+    let curX = prefixW;
+    for (const text of labels) {
+      const tw = mCtx ? mCtx.measureText(text).width : text.length * 6.8;
+      const pillW = Math.min(innerW - 4, Math.ceil(tw) + padH * 2);
+      if (curRow.length > 0 && curX + pillW > innerW) {
+        rows.push(curRow);
+        curRow = [];
+        curX = 0;
+      }
+      curRow.push({ text, w: pillW, x: curX });
+      curX += pillW + gapX;
+    }
+    if (curRow.length > 0) rows.push(curRow);
+    return rows;
+  };
+
+  const zonePillLabels = zones.map(
+    (z) =>
+      `Zona ${z.zoneIndex} (${z.label}): ${z.lengthCm.toFixed(1)} cm [${Math.round(z.yStartCm)}–${Math.round(z.yEndCm)} cm] · ${z.stacks} gelaran (${z.fabricLayers} lapis)`
+  );
+  const stepPillLabels = spreadingSteps.map((st, idx) => `${idx + 1}. ${st}`);
+  const zonePillFont = '600 11px ui-sans-serif, system-ui, sans-serif';
+  const stepPillFont = '600 11px ui-sans-serif, system-ui, sans-serif';
+  const stepPrefixW = 92;
+
+  const zoneRows = hasZones
+    ? layoutPills(zonePillLabels, zonePillFont, 10, 8, 0)
+    : [];
+  const stepRows = hasSteps
+    ? layoutPills(stepPillLabels, stepPillFont, 10, 8, stepPrefixW)
+    : [];
+  const sisaPrefixW = 92;
+  const sisaRows = hasSisaDetail
+    ? layoutPills(sisaDetail, stepPillFont, 10, 8, sisaPrefixW)
+    : [];
+
+  const pillRowH = 24;
+  const pillRowGap = 6;
+  const extraZonesH =
+    zoneRows.length > 0
+      ? 10 + zoneRows.length * pillRowH + (zoneRows.length - 1) * pillRowGap
+      : 0;
+  const extraStepsH =
+    stepRows.length > 0
+      ? 10 + stepRows.length * pillRowH + (stepRows.length - 1) * pillRowGap
+      : 0;
+  const extraSisaH =
+    sisaRows.length > 0
+      ? 10 + sisaRows.length * pillRowH + (sisaRows.length - 1) * pillRowGap
+      : 0;
+  const extraSugH = hasSuggestion ? 10 + pillRowH : 0;
+
+  const headerH = markerSummary
+    ? 166 + extraZonesH + extraStepsH + extraSisaH + extraSugH
+    : 52;
+  const labelH = 26;
+  const padBottom = 32;
+
   const canvasH = headerH + labelH + 14 + Math.ceil(maxHcm * pxPerCm) + padBottom;
-  const sheetRowStartX = markerSummary
-    ? Math.max(padX, Math.round((canvasW - totalSheetsRowW) / 2))
-    : padX;
+  const sheetRowStartX = hasZones
+    ? Math.max(
+        padX,
+        Math.round((canvasW - (totalSheetsRowW + rightZoneAnnotW)) / 2)
+      )
+    : markerSummary
+      ? Math.max(padX, Math.round((canvasW - totalSheetsRowW) / 2))
+      : padX;
 
   const canvas = document.createElement('canvas');
   canvas.width = canvasW;
@@ -992,6 +1094,121 @@ export async function exportPreviewOverviewPng(
     ctx.textBaseline = 'middle';
     const detailLine = `Target: ${markerSummary.targetSummary}   •   Isi 1 gelaran: ${markerSummary.batchDetail}`;
     ctx.fillText(detailLine, padX + 12, stripY + stripH / 2, innerW - 24);
+
+    // Baris 4: Pill daftar Zona Bertingkat (amber-orange, sama seperti preview)
+    let curHeaderY = stripY + stripH;
+    if (zoneRows.length > 0) {
+      curHeaderY += 10;
+      ctx.font = zonePillFont;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      for (const row of zoneRows) {
+        for (const pill of row) {
+          const px = padX + pill.x;
+          ctx.fillStyle = '#fffbeb';
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(px, curHeaderY, pill.w, pillRowH, 6);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#78350f';
+          ctx.fillText(pill.text, px + 10, curHeaderY + pillRowH / 2, pill.w - 16);
+        }
+        curHeaderY += pillRowH + pillRowGap;
+      }
+      curHeaderY -= pillRowGap;
+    }
+
+    // Baris 5: Pill Urutan Gelar Tangga lengkap (emerald-hijau, sama seperti preview)
+    if (stepRows.length > 0) {
+      curHeaderY += 10;
+      ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
+      ctx.fillStyle = '#065f46';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      ctx.fillText('Urutan Gelar:', padX, curHeaderY + pillRowH / 2);
+
+      ctx.font = stepPillFont;
+      for (const row of stepRows) {
+        for (const pill of row) {
+          const px = padX + pill.x;
+          ctx.fillStyle = '#ecfdf5';
+          ctx.strokeStyle = '#6ee7b7';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(px, curHeaderY, pill.w, pillRowH, 6);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#065f46';
+          ctx.fillText(pill.text, px + 10, curHeaderY + pillRowH / 2, pill.w - 16);
+        }
+        curHeaderY += pillRowH + pillRowGap;
+      }
+      curHeaderY -= pillRowGap;
+    }
+
+    // Baris 6: Pill Rincian Sisa Bagian (rose/amber agar langsung jelas bagian mana yang lebih)
+    if (sisaRows.length > 0) {
+      curHeaderY += 10;
+      ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
+      ctx.fillStyle = '#9a3412';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      ctx.fillText('Rincian Sisa:', padX, curHeaderY + pillRowH / 2);
+
+      ctx.font = stepPillFont;
+      for (const row of sisaRows) {
+        for (const pill of row) {
+          const px = padX + pill.x;
+          ctx.fillStyle = '#fff7ed';
+          ctx.strokeStyle = '#fdba74';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(px, curHeaderY, pill.w, pillRowH, 6);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#9a3412';
+          ctx.fillText(pill.text, px + 10, curHeaderY + pillRowH / 2, pill.w - 16);
+        }
+        curHeaderY += pillRowH + pillRowGap;
+      }
+      curHeaderY -= pillRowGap;
+    }
+
+    // Baris 7: Pill Saran Optimasi 100% (biru, jika efisiensi < 100%)
+    if (efficiencySuggestion) {
+      curHeaderY += 10;
+      ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
+      ctx.fillStyle = '#1d4ed8';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      ctx.fillText('Saran 100%:', padX, curHeaderY + pillRowH / 2);
+
+      const sugX = padX + 92;
+      const sugW = Math.min(
+        innerW - 92,
+        Math.ceil(ctx.measureText(efficiencySuggestion).width) + 24
+      );
+      ctx.fillStyle = '#eff6ff';
+      ctx.strokeStyle = '#93c5fd';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(sugX, curHeaderY, sugW, pillRowH, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#1e40af';
+      ctx.fillText(
+        efficiencySuggestion,
+        sugX + 10,
+        curHeaderY + pillRowH / 2,
+        sugW - 18
+      );
+    }
   } else {
     const summaryText = `Roll ${config.rollWidthCm} cm  •  Total Panjang: ${result.totalLengthCm.toFixed(1)} cm (${result.totalLengthMeter.toFixed(2)} m)  •  ${result.totalItemsPlaced} pcs (${sheets.length} Kanvas)  •  Efisiensi: ${result.efficiencyPercent.toFixed(1)}%${mirrorNote}`;
     ctx.fillStyle = '#0f172a';
@@ -1132,6 +1349,65 @@ export async function exportPreviewOverviewPng(
     ctx.strokeStyle = '#94a3b8';
     ctx.lineWidth = 1;
     ctx.strokeRect(sOriginX, sOriginY, sheetW, sH);
+
+    // Overlay garis batas & label Zona Bertingkat (sama seperti preview live)
+    if (hasZones && sIdx === 0) {
+      for (const z of zones) {
+        const y0 = sOriginY + z.yStartCm * pxPerCm;
+        const y1 = sOriginY + z.yEndCm * pxPerCm;
+
+        // Garis putus-putus oranye pemisah zona di dalam kanvas
+        ctx.save();
+        ctx.strokeStyle = '#ea580c';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([7, 4]);
+        if (z.zoneIndex > 1) {
+          ctx.beginPath();
+          ctx.moveTo(sOriginX, y0);
+          ctx.lineTo(sOriginX + sheetW, y0);
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.moveTo(sOriginX, y1);
+        ctx.lineTo(sOriginX + sheetW, y1);
+        ctx.stroke();
+        ctx.restore();
+
+        // Bracket vertikal oranye di sisi kanan kanvas
+        const bx = sOriginX + sheetW + 10;
+        const tick = 7;
+        ctx.save();
+        ctx.strokeStyle = '#ea580c';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(bx - tick, y0 + 1);
+        ctx.lineTo(bx, y0 + 1);
+        ctx.lineTo(bx, y1 - 1);
+        ctx.lineTo(bx - tick, y1 - 1);
+        ctx.stroke();
+
+        // Pill label oranye di tengah bracket kanan
+        const midY = (y0 + y1) / 2;
+        const zoneBadgeText = `ZONA ${z.zoneIndex} · ${z.lengthCm.toFixed(1)} cm (${z.yStartCm.toFixed(1)}–${z.yEndCm.toFixed(1)} cm) · ${z.stacks} gelaran (${z.fabricLayers} lapis) · ${z.label} · ${z.efficiencyPercent.toFixed(1)}%`;
+        ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
+        const pillMaxW = Math.max(200, canvasW - (bx + 12) - padX);
+        const pillW = Math.min(pillMaxW, Math.ceil(ctx.measureText(zoneBadgeText).width) + 18);
+        const pillH = 24;
+        const pillX = bx + 10;
+        const pillY = Math.max(sOriginY, Math.min(sOriginY + sH - pillH, midY - pillH / 2));
+
+        ctx.fillStyle = '#c2410c';
+        ctx.beginPath();
+        ctx.roundRect(pillX, pillY, pillW, pillH, 5);
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(zoneBadgeText, pillX + 9, pillY + pillH / 2, pillW - 18);
+        ctx.restore();
+      }
+    }
   }
 
   const blob = await new Promise<Blob>((resolve, reject) => {

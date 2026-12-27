@@ -1,4 +1,9 @@
-import type { AlphaMask } from "../../src/types/gangsheet";
+import type {
+  AlphaMask,
+  EfficiencySuggestion,
+  MarkerProductionReport,
+  MarkerZone,
+} from "../../src/types/gangsheet";
 
 export interface AjtPermintaanItem {
   idPermintaan?: string;
@@ -117,18 +122,27 @@ export interface ShapeNode {
   Depth: number;
 }
 
+export interface ContainerPartInfo {
+  partId: number;
+  qrId?: number;
+  partLabel?: string;
+}
+
 export interface ContainerInfo {
   size: string;
   pageIndex: number;
   containerId: number;
   qrId: number;
   partIds: number[];
+  parts: ContainerPartInfo[];
 }
 
 export interface RenderedPart {
   size: string;
   pageIndex: number;
   partId: number;
+  partQrId?: number;
+  partLabel?: string;
   pngPath: string;
   widthCm: number;
   heightCm: number;
@@ -141,7 +155,9 @@ export interface PackItem {
   idDesignPola?: string;
   kodePola?: string;
   kategoriSlug?: string;
+  partLabel?: string;
   partId?: number;
+  removeSubStaticId?: number;
   qty?: number;
   wCm: number;
   hCm: number;
@@ -171,6 +187,8 @@ export interface SavedLayoutItem {
   fileName: string;
   idDesignPola?: string;
   partId?: number;
+  partLabel?: string;
+  removeSubStaticId?: number;
   sheetIndex: number;
   xCm: number;
   yCm: number;
@@ -208,6 +226,11 @@ export interface SavedLayout {
   batchDetail?: string;
   /** Rincian per warna (disalin juga di level atas job:status) */
   totalGelaranPerWarna?: TotalGelaranByColor[];
+  /** Khusus Gelar Bertingkat (isTurbular: true) */
+  zones?: MarkerZone[];
+  spreadingSteps?: string[];
+  productionReport?: MarkerProductionReport;
+  efficiencySuggestion?: EfficiencySuggestion;
 }
 
 export interface PackOutcome {
@@ -221,4 +244,5 @@ export interface PackOutcome {
   totalGelaranByColor?: TotalGelaranByColor[];
   cadanganStok?: CadanganStokEntry[];
   targetStok?: TargetStokEntry[];
+  efficiencySuggestion?: EfficiencySuggestion;
 }

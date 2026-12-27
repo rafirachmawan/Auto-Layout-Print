@@ -9,7 +9,7 @@ import { PNG } from "pngjs";
 import { config } from "./config";
 import { AgentError } from "./errors";
 import { log } from "./logger";
-import type { ContainerInfo, RenderedPart, ShapeNode } from "./types";
+import type { ContainerInfo, ContainerPartInfo, RenderedPart, ShapeNode } from "./types";
 
 const execFileAsync = promisify(execFile);
 
@@ -335,6 +335,35 @@ async function resolveQrTexts(
   return byStaticId;
 }
 
+const KNOWN_PART_KEYWORDS = [
+  "DEPAN",
+  "BELAKANG",
+  "BADAN",
+  "LENGAN",
+  "KUPLUK",
+  "HOOD",
+  "SAKU",
+  "MANSET",
+  "KERAH",
+  "RIB",
+  "KANTONG",
+  "TANGAN",
+  "FRONT",
+  "BACK",
+  "SLEEVE",
+  "POCKET",
+];
+
+function isLikelyPartLabel(text: string): boolean {
+  const upper = text.trim().toUpperCase();
+  if (!upper) return false;
+  return KNOWN_PART_KEYWORDS.some((kw) => upper.includes(kw));
+}
+
+function normalizePartLabel(value: string): string {
+  return value.trim().toUpperCase().replace(/\s+/g, " ");
+}
+
 export async function resolveContainers(
   cdrPath: string,
   nodes: ShapeNode[],
@@ -348,11 +377,16 @@ export async function resolveContainers(
   for (const node of nodes) byId.set(node.StaticId, node);
   const childrenIndex = buildChildrenIndex(nodes);
 
-  const containers = new Map<string, ContainerInfo>();
+  // Kumpulkan semua QR per grup induk teratas untuk memisahkan QR Ukuran (luar) vs QR Bagian (sub-grup)
+  const qrsByContainer = new Map<
+    number,
+    { ancestor: ShapeNode; qrs: Array<{ node: ShapeNode; branch: ShapeNode; text: string }> }
+  >();
 
   for (const node of nodes) {
-    const text = qrTextByStaticId.get(node.StaticId);
-    if (!text) continue;
+    const raw = qrTextByStaticId.get(node.StaticId);
+    if (!raw) continue;
+    const text = normalizePartLabel(raw);
 
     const ancestor = findTopLevelAncestor(node, byId);
     if (!ancestor || ancestor.Type !== SHAPE_GROUP) {
@@ -366,33 +400,68 @@ export async function resolveContainers(
     const branch = directChildUnderAncestor(node, ancestor.StaticId, byId);
     if (!branch) continue;
 
-    const children = childrenIndex.get(ancestor.StaticId) ?? [];
-    const partIds = children
-      .filter((child) => child.StaticId !== branch.StaticId)
-      .map((child) => child.StaticId);
+    const bucket = qrsByContainer.get(ancestor.StaticId) ?? { ancestor, qrs: [] };
+    bucket.qrs.push({ node, branch, text });
+    qrsByContainer.set(ancestor.StaticId, bucket);
+  }
 
-    if (partIds.length === 0) {
+  const containers = new Map<string, ContainerInfo>();
+
+  for (const { ancestor, qrs } of qrsByContainer.values()) {
+    const sizeQr =
+      qrs.find((q) => !isLikelyPartLabel(q.text) && q.branch.StaticId === q.node.StaticId) ??
+      qrs.find((q) => !isLikelyPartLabel(q.text));
+    if (!sizeQr) continue;
+
+    const sizeText = normalizeSize(sizeQr.text);
+    const partQrByBranch = new Map<number, { qrId: number; partLabel: string }>();
+    for (const q of qrs) {
+      if (q.node.StaticId === sizeQr.node.StaticId) continue;
+      if (q.branch.StaticId === sizeQr.branch.StaticId) continue;
+      if (!partQrByBranch.has(q.branch.StaticId)) {
+        partQrByBranch.set(q.branch.StaticId, {
+          qrId: q.node.StaticId,
+          partLabel: q.text,
+        });
+      }
+    }
+
+    const children = childrenIndex.get(ancestor.StaticId) ?? [];
+    const partChildren = children.filter(
+      (child) => child.StaticId !== sizeQr.branch.StaticId,
+    );
+
+    if (partChildren.length === 0) {
       throw new AgentError(
         "EMPTY_PARTS",
-        `Grup QR '${text}' tidak memiliki bagian yang bisa di-layout.`,
+        `Grup QR '${sizeText}' tidak memiliki bagian yang bisa di-layout.`,
       );
     }
 
-    if (containers.has(text)) {
+    if (containers.has(sizeText)) {
       log.warn("Kode ukuran muncul lebih dari sekali, memakai kemunculan pertama", {
-        size: text,
-        keptContainer: containers.get(text)?.containerId,
+        size: sizeText,
+        keptContainer: containers.get(sizeText)?.containerId,
         ignoredContainer: ancestor.StaticId,
       });
       continue;
     }
 
-    containers.set(text, {
-      size: text,
-      pageIndex: node.PageIndex,
+    const parts: ContainerPartInfo[] = partChildren.map((child) => {
+      const partQr = partQrByBranch.get(child.StaticId);
+      return {
+        partId: child.StaticId,
+        ...(partQr ? { qrId: partQr.qrId, partLabel: partQr.partLabel } : {}),
+      };
+    });
+
+    containers.set(sizeText, {
+      size: sizeText,
+      pageIndex: sizeQr.node.PageIndex,
       containerId: ancestor.StaticId,
-      qrId: node.StaticId,
-      partIds,
+      qrId: sizeQr.node.StaticId,
+      partIds: parts.map((p) => p.partId),
+      parts,
     });
   }
 
@@ -427,16 +496,28 @@ export async function renderParts(
   const cachePath = path.join(workDir, "parts-cache.json");
   const cached = await readJson<PartsCacheFile>(cachePath);
   const cache: Record<string, { outPng: string; widthCm: number; heightCm: number }> =
-    cached && cached.version === 2 && cached.parts ? { ...cached.parts } : {};
+    cached && cached.version === 3 && cached.parts ? { ...cached.parts } : {};
 
-  const wanted: Array<{ size: string; pageIndex: number; partId: number }> = [];
+  const wanted: Array<{
+    size: string;
+    pageIndex: number;
+    partId: number;
+    partQrId?: number;
+    partLabel?: string;
+  }> = [];
   const seen = new Set<string>();
   for (const container of containers) {
-    for (const partId of container.partIds) {
-      const key = `${container.pageIndex}:${partId}`;
+    for (const part of container.parts) {
+      const key = `${container.pageIndex}:${part.partId}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      wanted.push({ size: container.size, pageIndex: container.pageIndex, partId });
+      wanted.push({
+        size: container.size,
+        pageIndex: container.pageIndex,
+        partId: part.partId,
+        ...(part.qrId ? { partQrId: part.qrId } : {}),
+        ...(part.partLabel ? { partLabel: part.partLabel } : {}),
+      });
     }
   }
 
@@ -449,6 +530,7 @@ export async function renderParts(
     const targets = missing.map((w) => ({
       pageIndex: w.pageIndex,
       topStaticId: w.partId,
+      qrStaticId: w.partQrId ?? 0,
       outPng: `part_${w.pageIndex}_${w.partId}.png`,
     }));
     const targetsPath = path.join(workDir, "part-targets.json");
@@ -473,7 +555,7 @@ export async function renderParts(
         heightCm: item.HeightCm,
       };
     }
-    await writeJson(cachePath, { version: 2, parts: cache } satisfies PartsCacheFile);
+    await writeJson(cachePath, { version: 3, parts: cache } satisfies PartsCacheFile);
   }
 
   const result: RenderedPart[] = [];
@@ -496,6 +578,8 @@ export async function renderParts(
       size: w.size,
       pageIndex: w.pageIndex,
       partId: w.partId,
+      ...(w.partQrId ? { partQrId: w.partQrId } : {}),
+      ...(w.partLabel ? { partLabel: w.partLabel } : {}),
       pngPath,
       widthCm: entry.widthCm,
       heightCm: entry.heightCm,

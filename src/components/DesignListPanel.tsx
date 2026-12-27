@@ -22,8 +22,10 @@ import {
 import { TablePhotoModal } from '@/components/TablePhotoModal';
 import type { MarkerBatchStrategy } from '@/lib/markerPlanner';
 import {
+  ColorDemandRow,
   DefectObstacle,
   DesignItem,
+  EfficiencySuggestion,
   GangSheetConfig,
   MarkerPlan,
   RollPreset,
@@ -73,6 +75,9 @@ interface DesignListPanelProps {
   isPlanningMarker?: boolean;
   markerProgress?: string | null;
   onRunMarkerPlan?: () => void;
+  markerColorDemands?: ColorDemandRow[];
+  onChangeMarkerColorDemands?: (rows: ColorDemandRow[]) => void;
+  onApplyEfficiencySuggestion?: (suggestion: EfficiencySuggestion) => void;
 }
 
 export function DesignListPanel({
@@ -117,6 +122,9 @@ export function DesignListPanel({
   isPlanningMarker = false,
   markerProgress = null,
   onRunMarkerPlan,
+  markerColorDemands = [],
+  onChangeMarkerColorDemands,
+  onApplyEfficiencySuggestion,
 }: DesignListPanelProps) {
   const inputId = 'gangsheet-png-upload';
   const jsonInputId = 'gangsheet-json-upload';
@@ -1112,31 +1120,10 @@ export function DesignListPanel({
                     </button>
                   </div>
 
-                  {/* Pilihan Mode Tumpukan (khusus Kain Tubular): Seragam vs Gelar Bertingkat (Zona) */}
+                  {/* Mode Tumpukan Seragam dimatikan untuk Kain Tubular — selalu pakai Gelar Bertingkat (Zona) */}
                   {markerTubularMode && (
-                    <div className="grid grid-cols-2 gap-1 rounded-md border border-amber-200 bg-white p-0.5 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() => onChangeMarkerBatchStrategy?.("single_batch")}
-                        className={`rounded px-2 py-1 font-semibold transition ${
-                          markerBatchStrategy !== "stepped_zones"
-                            ? "bg-indigo-600 text-white shadow-xs"
-                            : "text-slate-600 hover:bg-indigo-50 hover:text-indigo-900"
-                        }`}
-                      >
-                        Tumpukan Seragam
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onChangeMarkerBatchStrategy?.("stepped_zones")}
-                        className={`rounded px-2 py-1 font-semibold transition ${
-                          markerBatchStrategy === "stepped_zones"
-                            ? "bg-amber-600 text-white shadow-xs"
-                            : "text-slate-600 hover:bg-amber-50 hover:text-amber-900"
-                        }`}
-                      >
-                        Gelar Bertingkat (Zona)
-                      </button>
+                    <div className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-center text-[11px] font-semibold text-amber-900">
+                      Gelar Bertingkat (Zona) · Aktif Otomatis
                     </div>
                   )}
 
@@ -1263,6 +1250,171 @@ export function DesignListPanel({
                     </div>
                   )}
 
+                  {/* Input Order per Warna (Opsional, khusus Gelar Bertingkat — manual atau otomatis dari JSON AJT) */}
+                  {items.length > 0 &&
+                    markerTubularMode &&
+                    markerBatchStrategy === "stepped_zones" &&
+                    onChangeMarkerColorDemands && (
+                      <div className="space-y-1.5 rounded border border-amber-200 bg-white p-1.5 text-[10px]">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-amber-900">
+                            Order per Warna (Gelar & Sisa per Warna):
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const detectedSizes: string[] = [];
+                              for (const it of items) {
+                                const sg =
+                                  it.sizeGroup?.trim().toUpperCase() ||
+                                  it.fileName
+                                    .match(/^([A-Za-z0-9]+)_bagian\d+/i)?.[1]
+                                    ?.toUpperCase() ||
+                                  "ALL";
+                                if (!detectedSizes.includes(sg)) {
+                                  detectedSizes.push(sg);
+                                }
+                              }
+                              const qtyBySize: Record<string, number> = {};
+                              for (const sg of detectedSizes) qtyBySize[sg] = 0;
+                              const defaults = ["PUTIH", "BIRU", "HITAM", "MERAH", "NAVY"];
+                              const used = new Set(
+                                markerColorDemands.map((r) => r.warna.toUpperCase()),
+                              );
+                              const nextName =
+                                defaults.find((d) => !used.has(d)) ??
+                                `WARNA ${markerColorDemands.length + 1}`;
+                              onChangeMarkerColorDemands([
+                                ...markerColorDemands,
+                                {
+                                  id: `clr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                                  kodeProduk: "",
+                                  warna: nextName,
+                                  qtyBySize,
+                                },
+                              ]);
+                            }}
+                            className="inline-flex items-center gap-0.5 rounded bg-amber-600 px-1.5 py-0.5 text-[9.5px] font-semibold text-white hover:bg-amber-700"
+                          >
+                            <Plus className="h-2.5 w-2.5" />
+                            Tambah Warna
+                          </button>
+                        </div>
+
+                        {markerColorDemands.length === 0 ? (
+                          <div className="text-[9.5px] text-slate-500">
+                            Kosong = 1 warna saja. Tambah warna (Kode + Warna, mis. LSP + PUTIH) atau Import JSON AJT.
+                          </div>
+                        ) : (
+                          <div className="space-y-1">
+                            {(() => {
+                              const detectedSizes: string[] = [];
+                              for (const it of items) {
+                                const sg =
+                                  it.sizeGroup?.trim().toUpperCase() ||
+                                  it.fileName
+                                    .match(/^([A-Za-z0-9]+)_bagian\d+/i)?.[1]
+                                    ?.toUpperCase() ||
+                                  "ALL";
+                                if (!detectedSizes.includes(sg)) {
+                                  detectedSizes.push(sg);
+                                }
+                              }
+                              return markerColorDemands.map((row) => (
+                                <div
+                                  key={row.id}
+                                  className="flex flex-wrap items-center gap-1 rounded border border-amber-200/80 bg-amber-50/50 p-1"
+                                >
+                                  <input
+                                    type="text"
+                                    value={row.kodeProduk ?? ""}
+                                    onChange={(e) =>
+                                      onChangeMarkerColorDemands(
+                                        markerColorDemands.map((r) =>
+                                          r.id === row.id
+                                            ? {
+                                                ...r,
+                                                kodeProduk: e.target.value.toUpperCase(),
+                                              }
+                                            : r,
+                                        ),
+                                      )
+                                    }
+                                    placeholder="KODE (LSP)"
+                                    title="Kode produk / kain (mis. LSP, LSB, HB)"
+                                    className="w-16 rounded border border-indigo-300 bg-white px-1 py-0.5 text-[10px] font-bold uppercase text-indigo-950"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={row.warna}
+                                    onChange={(e) =>
+                                      onChangeMarkerColorDemands(
+                                        markerColorDemands.map((r) =>
+                                          r.id === row.id
+                                            ? { ...r, warna: e.target.value.toUpperCase() }
+                                            : r,
+                                        ),
+                                      )
+                                    }
+                                    placeholder="WARNA"
+                                    className="w-16 rounded border border-amber-300 bg-white px-1 py-0.5 text-[10px] font-bold uppercase text-amber-950"
+                                  />
+                                  {detectedSizes.map((sg) => (
+                                    <label
+                                      key={sg}
+                                      className="flex items-center gap-0.5 rounded border border-slate-200 bg-white px-1 py-0.5"
+                                    >
+                                      <span className="font-semibold text-slate-600">
+                                        {sg}:
+                                      </span>
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        max={5000}
+                                        value={row.qtyBySize[sg] ?? 0}
+                                        onChange={(e) => {
+                                          const v = Math.max(
+                                            0,
+                                            Math.round(Number(e.target.value) || 0),
+                                          );
+                                          onChangeMarkerColorDemands(
+                                            markerColorDemands.map((r) =>
+                                              r.id === row.id
+                                                ? {
+                                                    ...r,
+                                                    qtyBySize: {
+                                                      ...r.qtyBySize,
+                                                      [sg]: v,
+                                                    },
+                                                  }
+                                                : r,
+                                            ),
+                                          );
+                                        }}
+                                        className="w-10 rounded border border-slate-200 bg-slate-50 px-1 py-0 text-right font-semibold text-slate-800"
+                                      />
+                                    </label>
+                                  ))}
+                                  <button
+                                    type="button"
+                                    title="Hapus warna"
+                                    onClick={() =>
+                                      onChangeMarkerColorDemands(
+                                        markerColorDemands.filter((r) => r.id !== row.id),
+                                      )
+                                    }
+                                    className="ml-auto rounded p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              ));
+                            })()}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                   <button
                     type="button"
                     disabled={items.length === 0 || isPlanningMarker}
@@ -1371,6 +1523,78 @@ export function DesignListPanel({
                                   </div>
                                 </div>
                               )}
+                              {b.efficiencySuggestion && (
+                                <div className="mt-1.5 rounded border border-blue-300 bg-blue-50/90 p-1.5 text-[10px] text-blue-950">
+                                  <div className="flex items-center justify-between gap-1">
+                                    <span className="font-bold text-blue-800">
+                                      Saran Optimasi 100%:
+                                    </span>
+                                    {onApplyEfficiencySuggestion && (
+                                      <span
+                                        role="button"
+                                        tabIndex={0}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onApplyEfficiencySuggestion(
+                                            b.efficiencySuggestion!,
+                                          );
+                                        }}
+                                        onKeyDown={(e) => {
+                                          if (e.key === "Enter" || e.key === " ") {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            onApplyEfficiencySuggestion(
+                                              b.efficiencySuggestion!,
+                                            );
+                                          }
+                                        }}
+                                        className="cursor-pointer rounded bg-blue-600 px-1.5 py-0.5 text-[9.5px] font-semibold text-white hover:bg-blue-700"
+                                      >
+                                        Terapkan Saran
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="mt-0.5 font-medium text-blue-900">
+                                    {b.efficiencySuggestion.summaryText}
+                                  </div>
+                                </div>
+                              )}
+                              {b.productionReport?.byColor &&
+                                b.productionReport.byColor.length > 0 && (
+                                  <div className="mt-1.5 space-y-1 rounded border border-purple-200 bg-purple-50/60 p-1.5 text-[10px]">
+                                    <div className="font-semibold text-purple-900">
+                                      Rincian Hasil & Sisa per Warna:
+                                    </div>
+                                    {b.productionReport.byColor.map((c) => (
+                                      <div
+                                        key={c.warna}
+                                        className="rounded border border-purple-200/80 bg-white px-1.5 py-1 text-[9.5px]"
+                                      >
+                                        <div className="flex items-center justify-between font-bold text-purple-950">
+                                          <span>{c.warna}</span>
+                                          <span>
+                                            {c.pcsJadi} pcs · {(c.totalFabricCm / 100).toFixed(2)} m
+                                          </span>
+                                        </div>
+                                        <div className="text-slate-600">
+                                          Jadi: {c.pcsPerSize.join(" · ") || "-"}
+                                        </div>
+                                        {(c.cadanganPcsDetail.length > 0 ||
+                                          c.sisaLepasDetail.length > 0) && (
+                                          <div className="text-amber-800">
+                                            Sisa:{" "}
+                                            {[
+                                              ...c.cadanganPcsDetail.map(
+                                                (x) => `Cadangan ${x}`,
+                                              ),
+                                              ...c.sisaLepasDetail,
+                                            ].join(" · ")}
+                                          </div>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                               {b.zones && b.zones.length > 0 && (
                                 <div className="mt-1.5 space-y-1 border-t border-indigo-200/70 pt-1.5">
                                   <div className="text-[10px] font-semibold text-amber-800">

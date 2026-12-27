@@ -824,6 +824,27 @@ export function PreviewCanvasPanel({
               ))}
             </span>
           )}
+          {markerSummary?.sisaDetail && markerSummary.sisaDetail.length > 0 && (
+            <span className="ml-1 inline-flex flex-wrap items-center gap-1 text-[10.5px] font-medium text-orange-900">
+              <strong className="text-orange-700">Rincian Sisa:</strong>
+              {markerSummary.sisaDetail.map((sd, idx) => (
+                <span
+                  key={idx}
+                  className="rounded border border-orange-300 bg-orange-50 px-1.5 py-0.5 text-[10px]"
+                >
+                  {sd}
+                </span>
+              ))}
+            </span>
+          )}
+          {markerSummary?.efficiencySuggestion && (
+            <span className="ml-1 inline-flex flex-wrap items-center gap-1 text-[10.5px] font-medium text-blue-900">
+              <strong className="text-blue-700">Saran 100%:</strong>
+              <span className="rounded border border-blue-300 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold">
+                {markerSummary.efficiencySuggestion}
+              </span>
+            </span>
+          )}
         </div>
       )}
 
