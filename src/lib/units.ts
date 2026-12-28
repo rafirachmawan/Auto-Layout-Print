@@ -4,7 +4,7 @@ export const DEFAULT_DPI = 300;
 export const LOW_DPI_THRESHOLD = 150;
 export const CM_TO_PT = 28.3464567;
 export const INCH_TO_CM = 2.54;
-export const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
+export const MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024; // 100 MB
 
 export function pxToCmAtDpi(px: number, dpi = DEFAULT_DPI): number {
   return Number(((px / dpi) * INCH_TO_CM).toFixed(2));

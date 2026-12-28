@@ -93,7 +93,7 @@ function sliceAlphaMaskHalf(
   };
 }
 
-function toPseudoDesignItem(item: PackItem): DesignItem {
+function toPseudoDesignItem(item: PackItem, patternKey?: string): DesignItem {
   const qty = Math.max(1, item.qty ?? 1);
   return {
     id: item.id,
@@ -123,6 +123,7 @@ function toPseudoDesignItem(item: PackItem): DesignItem {
     },
     sizeGroup: item.size,
     ...(item.partLabel ? { partLabel: item.partLabel } : {}),
+    ...(patternKey ? { patternKey } : {}),
   };
 }
 
@@ -642,9 +643,20 @@ export async function packAgentMarker(
   const allLookupItemsById = new Map<string, DesignItem>();
   const foldPairs = new Map<string, FoldPair>();
 
+  // Deteksi apakah job mencampur >= 2 pola berbeda (mis. POLA-KAOS + POLA-LONGSLEEVE).
+  // Jika hanya 1 pola, patternKey dibiarkan kosong agar perilaku 100% identik seperti sebelumnya.
+  const distinctPatterns = new Set(
+    items.map((it) => (it.kodePola || it.idDesignPola || "").trim().toUpperCase()).filter(Boolean),
+  );
+  const isMultiPattern = distinctPatterns.size >= 2;
+  const getItemPatternKey = (it: { kodePola?: string; idDesignPola?: string }) =>
+    isMultiPattern
+      ? (it.kodePola || it.idDesignPola || "").trim().toUpperCase() || undefined
+      : undefined;
+
   for (const it of items) {
     itemById.set(it.id, it);
-    const d = toPseudoDesignItem(it);
+    const d = toPseudoDesignItem(it, getItemPatternKey(it));
     designItems.push(d);
     allLookupItemsById.set(d.id, d);
     if (it.wCm >= Math.max(14, printableW * 0.14)) {
@@ -674,17 +686,19 @@ export async function packAgentMarker(
     clientWhatsapp: "",
   };
 
-  // Susun colorDemands dari permintaanList (menggabungkan baris kodeProduk + warna yang sama)
+  // Susun colorDemands dari permintaanList (menggabungkan baris kodeProduk + warna [+ patternKey] yang sama)
   const colorDemandMap = new Map<string, ColorDemandRow>();
   for (const p of permintaanList) {
     const rawKode = (p.kodeProduk || "").trim().toUpperCase();
     const rawWarna = (p.warna || "").trim().toUpperCase();
     if (!rawWarna && !rawKode) continue;
-    const key = `${rawKode}|${rawWarna}`;
+    const pk = getItemPatternKey(p);
+    const key = pk ? `${rawKode}|${rawWarna}|${pk}` : `${rawKode}|${rawWarna}`;
     const existing = colorDemandMap.get(key) ?? {
       id: `clr_${key}`,
       kodeProduk: rawKode,
       warna: rawWarna,
+      ...(pk ? { patternKey: pk } : {}),
       qtyBySize: {},
     };
     const sz = p.ukuran.trim().toUpperCase();
@@ -756,14 +770,27 @@ export async function packAgentMarker(
   }));
 
   if (hasColor && primaryBatch.productionReport?.byColor) {
-    // Meta (kodePola, kategoriSlug) per ukuran untuk mapping cadanganStok
-    const metaBySize = new Map<string, { kodePola: string; kategoriSlug: string }>();
+    // Meta (kodePola, kategoriSlug, ukuran) per groupLabel (mendukung multi-pola seperti "POLA-KAOS XL")
+    const metaByGroup = new Map<
+      string,
+      { kodePola: string; kategoriSlug: string; ukuran: string }
+    >();
     for (const p of permintaanList) {
       const sz = p.ukuran.trim().toUpperCase();
-      if (!metaBySize.has(sz)) {
-        metaBySize.set(sz, {
+      const pk = getItemPatternKey(p);
+      const grpKey = pk ? `${pk} ${sz}` : sz;
+      if (!metaByGroup.has(grpKey)) {
+        metaByGroup.set(grpKey, {
           kodePola: p.kodePola,
           kategoriSlug: p.kategoriSlug,
+          ukuran: sz,
+        });
+      }
+      if (!metaByGroup.has(sz)) {
+        metaByGroup.set(sz, {
+          kodePola: p.kodePola,
+          kategoriSlug: p.kategoriSlug,
+          ukuran: sz,
         });
       }
     }
@@ -779,16 +806,20 @@ export async function packAgentMarker(
       );
 
       for (const cp of c.cadanganPcsDetail) {
-        const mCad = cp.match(/^([A-Za-z0-9]+)\s*:\s*\+(\d+)/i);
+        const mCad = cp.match(/^(.+?)\s*:\s*\+(\d+)/i);
         if (!mCad) continue;
-        const sz = mCad[1].trim().toUpperCase();
+        const grp = mCad[1].trim().toUpperCase();
         const jml = Number(mCad[2]) || 0;
         if (jml <= 0) continue;
-        const meta = metaBySize.get(sz) ?? { kodePola: "", kategoriSlug: "" };
+        const meta = metaByGroup.get(grp) ?? {
+          kodePola: "",
+          kategoriSlug: "",
+          ukuran: grp,
+        };
         cadanganStok.push({
           kodePola: meta.kodePola,
           kategoriSlug: meta.kategoriSlug,
-          ukuran: sz,
+          ukuran: meta.ukuran,
           jumlah: jml,
           warna: plainWarna,
         });

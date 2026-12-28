@@ -813,8 +813,27 @@ export function PreviewCanvasPanel({
               <span className="font-semibold text-indigo-700">
                 · {z.stacks} gelaran ({z.fabricLayers} lapis)
               </span>
+              {z.colorStacks && z.colorStacks.length > 0 && (
+                <span className="rounded bg-slate-100 px-1 text-[10px] font-semibold text-slate-700">
+                  {z.colorStacks.map((c) => `${c.warna} ${c.stacks}`).join(' + ')}
+                </span>
+              )}
             </span>
           ))}
+          {markerSummary?.hasilJadiSummary &&
+            markerSummary.hasilJadiSummary.length > 0 && (
+              <span className="ml-1 inline-flex flex-wrap items-center gap-1 text-[10.5px] font-medium text-indigo-900">
+                <strong className="text-indigo-700">Hasil Jadi:</strong>
+                {markerSummary.hasilJadiSummary.map((hs, idx) => (
+                  <span
+                    key={idx}
+                    className="rounded border border-indigo-300 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums"
+                  >
+                    {hs}
+                  </span>
+                ))}
+              </span>
+            )}
           {markerSpreadingSteps && markerSpreadingSteps.length > 0 && (
             <span className="ml-1 inline-flex flex-wrap items-center gap-1 text-[10.5px] font-medium text-emerald-900">
               <strong className="text-emerald-700">Urutan Gelar:</strong>

@@ -792,6 +792,8 @@ export interface MarkerPreviewSummary {
   spreadingSteps?: string[];
   /** Rincian sisa bagian (mis. ["XL Badan: +2 bagian", "XL Lengan: +10 bagian"]) */
   sisaDetail?: string[];
+  /** Ringkasan hasil jadi per warna/ukuran (mis. ["LSB (BIRU): XL 100 pcs (48.16 m · +8 sisa)"]) */
+  hasilJadiSummary?: string[];
   /** Saran penambahan ukuran otomatis jika efisiensi < 100% */
   efficiencySuggestion?: string;
 }
@@ -837,10 +839,12 @@ export async function exportPreviewOverviewPng(
   const sheetGapPx = Math.round(sheetGapCm * pxPerCm);
   const padX = 36;
   const zones = markerSummary?.zones ?? [];
+  const hasilJadiSummary = markerSummary?.hasilJadiSummary ?? [];
   const spreadingSteps = markerSummary?.spreadingSteps ?? [];
   const sisaDetail = markerSummary?.sisaDetail ?? [];
   const efficiencySuggestion = markerSummary?.efficiencySuggestion;
   const hasZones = zones.length > 0;
+  const hasHasilJadi = hasilJadiSummary.length > 0;
   const hasSteps = spreadingSteps.length > 0;
   const hasSisaDetail = sisaDetail.length > 0;
   const hasSuggestion = Boolean(efficiencySuggestion);
@@ -886,10 +890,13 @@ export async function exportPreviewOverviewPng(
     return rows;
   };
 
-  const zonePillLabels = zones.map(
-    (z) =>
-      `Zona ${z.zoneIndex} (${z.label}): ${z.lengthCm.toFixed(1)} cm [${Math.round(z.yStartCm)}–${Math.round(z.yEndCm)} cm] · ${z.stacks} gelaran (${z.fabricLayers} lapis)`
-  );
+  const zonePillLabels = zones.map((z) => {
+    const colorSuffix =
+      z.colorStacks && z.colorStacks.length > 0
+        ? ` [${z.colorStacks.map((c) => `${c.warna} ${c.stacks}`).join(' + ')}]`
+        : '';
+    return `Zona ${z.zoneIndex} (${z.label}): 0–${z.yEndCm.toFixed(1)} cm${z.zoneIndex > 1 ? ` (segmen ${z.lengthCm.toFixed(1)} cm)` : ''} · ${z.stacks} gelaran (${z.fabricLayers} lapis)${colorSuffix}`;
+  });
   const stepPillLabels = spreadingSteps.map((st, idx) => `${idx + 1}. ${st}`);
   const zonePillFont = '600 11px ui-sans-serif, system-ui, sans-serif';
   const stepPillFont = '600 11px ui-sans-serif, system-ui, sans-serif';
@@ -897,6 +904,9 @@ export async function exportPreviewOverviewPng(
 
   const zoneRows = hasZones
     ? layoutPills(zonePillLabels, zonePillFont, 10, 8, 0)
+    : [];
+  const hasilRows = hasHasilJadi
+    ? layoutPills(hasilJadiSummary, stepPillFont, 10, 8, stepPrefixW)
     : [];
   const stepRows = hasSteps
     ? layoutPills(stepPillLabels, stepPillFont, 10, 8, stepPrefixW)
@@ -912,6 +922,10 @@ export async function exportPreviewOverviewPng(
     zoneRows.length > 0
       ? 10 + zoneRows.length * pillRowH + (zoneRows.length - 1) * pillRowGap
       : 0;
+  const extraHasilH =
+    hasilRows.length > 0
+      ? 10 + hasilRows.length * pillRowH + (hasilRows.length - 1) * pillRowGap
+      : 0;
   const extraStepsH =
     stepRows.length > 0
       ? 10 + stepRows.length * pillRowH + (stepRows.length - 1) * pillRowGap
@@ -923,7 +937,7 @@ export async function exportPreviewOverviewPng(
   const extraSugH = hasSuggestion ? 10 + pillRowH : 0;
 
   const headerH = markerSummary
-    ? 166 + extraZonesH + extraStepsH + extraSisaH + extraSugH
+    ? 166 + extraZonesH + extraHasilH + extraStepsH + extraSisaH + extraSugH
     : 52;
   const labelH = 26;
   const padBottom = 32;
@@ -1114,6 +1128,35 @@ export async function exportPreviewOverviewPng(
           ctx.stroke();
 
           ctx.fillStyle = '#78350f';
+          ctx.fillText(pill.text, px + 10, curHeaderY + pillRowH / 2, pill.w - 16);
+        }
+        curHeaderY += pillRowH + pillRowGap;
+      }
+      curHeaderY -= pillRowGap;
+    }
+
+    // Baris 4b: Pill Hasil Jadi per warna & ukuran (indigo)
+    if (hasilRows.length > 0) {
+      curHeaderY += 10;
+      ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
+      ctx.fillStyle = '#3730a3';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      ctx.fillText('Hasil Jadi:', padX, curHeaderY + pillRowH / 2);
+
+      ctx.font = stepPillFont;
+      for (const row of hasilRows) {
+        for (const pill of row) {
+          const px = padX + pill.x;
+          ctx.fillStyle = '#eef2ff';
+          ctx.strokeStyle = '#a5b4fc';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(px, curHeaderY, pill.w, pillRowH, 6);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#3730a3';
           ctx.fillText(pill.text, px + 10, curHeaderY + pillRowH / 2, pill.w - 16);
         }
         curHeaderY += pillRowH + pillRowGap;

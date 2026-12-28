@@ -106,6 +106,8 @@ export interface DesignItem {
   sizeGroup?: string;
   /** Optional part label decoded from inner part QR (e.g. "DEPAN", "BELAKANG", "LENGAN KIRI", "LENGAN KANAN", "KUPLUK KIRI") */
   partLabel?: string;
+  /** Optional pattern identifier (set only when >= 2 distinct patterns/CDRs are mixed in 1 job, e.g. "POLA-KAOS" vs "POLA-LONGSLEEVE") */
+  patternKey?: string;
   /** Whether this design is included in the current layout (default true; false skips it for re-print/patch) */
   enabled?: boolean;
   qty: number;
@@ -222,6 +224,8 @@ export interface ColorDemandRow {
   id: string;
   warna: string;
   kodeProduk?: string;
+  /** Optional pattern identifier (matches DesignItem.patternKey when >= 2 distinct patterns are mixed) */
+  patternKey?: string;
   /** Jumlah permintaan per ukuran untuk warna ini, mis. { XL: 5, L: 0 } */
   qtyBySize: Record<string, number>;
 }

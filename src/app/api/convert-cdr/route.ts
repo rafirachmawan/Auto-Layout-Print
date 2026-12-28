@@ -48,7 +48,7 @@ function getEnvConfig() {
 
   const maxMb = Math.max(
     1,
-    parseInt(process.env.CDR_MAX_FILE_SIZE_MB || "50", 10) || 50,
+    parseInt(process.env.CDR_MAX_FILE_SIZE_MB || "100", 10) || 100,
   );
   const timeoutMs = Math.max(
     10_000,

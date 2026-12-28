@@ -477,7 +477,7 @@ export default function HomePage() {
           continue;
         }
         if (file.size > MAX_FILE_SIZE_BYTES) {
-          errors.push(`${file.name}: ukuran melebihi batas 50 MB`);
+          errors.push(`${file.name}: ukuran melebihi batas 100 MB`);
           continue;
         }
         validFiles.push(file);
@@ -576,12 +576,11 @@ export default function HomePage() {
               }
 
               if (!converted.base64) continue;
-              const binaryStr = atob(converted.base64);
-              const bytes = new Uint8Array(binaryStr.length);
-              for (let idx = 0; idx < binaryStr.length; idx++) {
-                bytes[idx] = binaryStr.charCodeAt(idx);
-              }
-              const pngFile = new File([bytes], converted.fileName, {
+              // Decode base64 lewat native browser fetch (async, tidak membekukan UI dengan loop atob!)
+              const blob = await fetch(
+                `data:image/png;base64,${converted.base64}`,
+              ).then((r) => r.blob());
+              const pngFile = new File([blob], converted.fileName, {
                 type: "image/png",
               });
               pngEntriesToProcess.push({
@@ -2070,6 +2069,14 @@ export default function HomePage() {
       targetSummary: markerPlan.baseSummaryText,
       batchDetail: activeMarkerBatch.summaryText,
       producedSummary,
+      hasilJadiSummary: prodRep?.byColor?.length
+        ? prodRep.byColor.map(
+            (c) =>
+              `${c.warna}: ${c.pcsPerSize.join(", ")} pcs (${(c.totalFabricCm / 100).toFixed(2)} m${c.sisaBagian > 0 ? ` · +${c.sisaBagian} sisa` : " · pas"})`,
+          )
+        : prodRep?.pcsPerSize?.length
+          ? [`Total: ${prodRep.pcsPerSize.join(", ")} pcs`]
+          : undefined,
       zones: activeMarkerBatch.zones,
       spreadingSteps: activeMarkerBatch.spreadingSteps,
       sisaDetail: activeMarkerBatch.productionReport?.sisaDetail,
