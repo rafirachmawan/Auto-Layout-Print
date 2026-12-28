@@ -1,0 +1,49 @@
+{
+  "idPermintaanPola": "22222222-3333-4444-8555-666666660002",
+  "lebar": 112,
+  "marginX": 0,
+  "marginY": 0,
+  "gapCm": 0,
+  "isTurbular": true,
+  "pola": [
+    {
+      "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+      "kodePola": "POLA-LONGSLEEVE",
+      "linkDesign": "https://s3.alamjaya.tech/design-cdr/a7ce20b1-0c0e-4985-8f09-5a42724f9240-POLA_KAOS_JADI_FIX_1.cdr",
+      "permintaan": [
+        {
+          "idPermintaan": "bbbb2222-0002-4000-8000-000000000001",
+          "kodeProduk": "LSP",
+          "kategoriSlug": "longsleeve",
+          "warna": "PUTIH",
+          "ukuran": "M",
+          "jumlah": 10
+        },
+        {
+          "idPermintaan": "bbbb2222-0002-4000-8000-000000000002",
+          "kodeProduk": "LSP",
+          "kategoriSlug": "longsleeve",
+          "warna": "PUTIH",
+          "ukuran": "L",
+          "jumlah": 15
+        },
+        {
+          "idPermintaan": "bbbb2222-0002-4000-8000-000000000003",
+          "kodeProduk": "LSH",
+          "kategoriSlug": "longsleeve",
+          "warna": "HITAM",
+          "ukuran": "M",
+          "jumlah": 10
+        },
+        {
+          "idPermintaan": "bbbb2222-0002-4000-8000-000000000004",
+          "kodeProduk": "LSH",
+          "kategoriSlug": "longsleeve",
+          "warna": "HITAM",
+          "ukuran": "L",
+          "jumlah": 15
+        }
+      ]
+    }
+  ]
+}

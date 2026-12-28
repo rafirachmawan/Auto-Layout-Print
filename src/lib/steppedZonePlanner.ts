@@ -804,6 +804,9 @@ export async function planSteppedZonesTubular(
       allowSplit2 && tubularMode,
       deep,
     );
+    if (fastMode) {
+      return base;
+    }
     const compacted = compactTubularTrueShape(
       base.result,
       allLookupItemsById,
@@ -1200,8 +1203,8 @@ export async function planSteppedZonesTubular(
             const remItems = d.items.filter(
               (it) => (remMap.get(it.id) ?? 0) > 0,
             );
-            const mainPack = packSingleZone(mainItems, mainMap, 1, true);
-            const remPack = packSingleZone(remItems, remMap, 1, true);
+            const mainPack = packSingleZone(mainItems, mainMap, 1, !fastMode);
+            const remPack = packSingleZone(remItems, remMap, 1, !fastMode);
 
             const nextTotalLen =
               curTotalLen -
@@ -1319,7 +1322,7 @@ export async function planSteppedZonesTubular(
       }
       newStacks = Math.min(d.stacks, newStacks);
 
-      const trialPack = packSingleZone(d.items, paddedMap, 1, true);
+      const trialPack = packSingleZone(d.items, paddedMap, 1, !fastMode);
       const nextTotalLen =
         curTotalLen -
         d.pack.result.totalLengthCm +
@@ -1448,7 +1451,7 @@ export async function planSteppedZonesTubular(
       }
       nextMap.set(pick.id, (nextMap.get(pick.id) ?? 1) - 1);
 
-      const trialPack = packSingleZone(d.items, nextMap, 1, true);
+      const trialPack = packSingleZone(d.items, nextMap, 1, !fastMode);
       if (
         trialPack.result.unplacedItemIds.length === 0 &&
         trialPack.result.totalLengthCm > 0
@@ -1547,7 +1550,7 @@ export async function planSteppedZonesTubular(
         if (totalSubPatterns > 5) continue;
 
         const subItems = d.items.filter((it) => (subMap.get(it.id) ?? 0) > 0);
-        const subPack = packSingleZone(subItems, subMap, 1, true);
+        const subPack = packSingleZone(subItems, subMap, 1, !fastMode);
         if (
           subPack.result.unplacedItemIds.length > 0 ||
           subPack.result.totalLengthCm <= 0
@@ -1706,7 +1709,7 @@ export async function planSteppedZonesTubular(
               slotsLeft--;
               idx++;
             }
-            const szPack = packSingleZone(szItems, szMap, 1, true);
+            const szPack = packSingleZone(szItems, szMap, 1, !fastMode);
             if (
               szPack.result.unplacedItemIds.length > 0 ||
               szPack.result.totalLengthCm <= 0 ||
@@ -1793,7 +1796,7 @@ export async function planSteppedZonesTubular(
                 const uq = (d.unitQtyById.get(it.id) ?? 0) * d.kOnTable;
                 if (uq > 0) szMap.set(it.id, uq);
               }
-              const szPack = packSingleZone(szItems, szMap, 1, true);
+              const szPack = packSingleZone(szItems, szMap, 1, !fastMode);
               if (
                 szPack.result.unplacedItemIds.length > 0 ||
                 szPack.result.totalLengthCm <= 0 ||
@@ -1849,7 +1852,7 @@ export async function planSteppedZonesTubular(
         const uq = Math.round((q * d.kOnTable) / blockCount);
         if (uq > 0) unitMap.set(id, uq);
       }
-      const unitPack = packSingleZone(d.items, unitMap, 1, true);
+      const unitPack = packSingleZone(d.items, unitMap, 1, !fastMode);
       const curTotalLen = drafts.reduce(
         (s, z) => s + z.pack.result.totalLengthCm,
         0,
@@ -2185,8 +2188,36 @@ export async function planSteppedZonesTubular(
           }
         }
         if (activePairs.length > 0) {
+          // Kelompokkan zona milik warna yang sama agar SELALU bersebelahan
+          // (tidak terpotong/terjepit warna lain seperti BIRU Z1 + PUTIH Z2–3 + BIRU Z4–5!),
+          // zona bersama (>= 2 warna) di paling atas (0 cm), dan di dalam setiap kelompok
+          // urutkan dari gelaran terbanyak -> terkecil (tangga rapi).
+          const maxStacksByOwner = new Map<string, number>();
+          for (const { z } of activePairs) {
+            const cs = z.colorStacks ?? [];
+            if (cs.length === 1) {
+              const owner = cs[0].warna;
+              maxStacksByOwner.set(
+                owner,
+                Math.max(maxStacksByOwner.get(owner) ?? 0, z.stacks),
+              );
+            }
+          }
+          const ownerOrder = Array.from(maxStacksByOwner.entries())
+            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+            .map(([w]) => w);
+          const ownerRank = new Map<string, number>(
+            ownerOrder.map((w, idx) => [w, idx + 1]),
+          );
+          const getPairOwnerRank = (z: MarkerZone): number => {
+            const cs = z.colorStacks ?? [];
+            if (cs.length === 1) return ownerRank.get(cs[0].warna) ?? 99;
+            return 0; // Zona bersama lintas warna selalu di posisi paling atas (0 cm)
+          };
+
           activePairs.sort(
             (a, b) =>
+              getPairOwnerRank(a.z) - getPairOwnerRank(b.z) ||
               b.z.stacks - a.z.stacks ||
               (a.z.category === "body" ? 0 : 1) -
                 (b.z.category === "body" ? 0 : 1) ||

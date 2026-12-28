@@ -17,7 +17,7 @@
           "kategoriSlug": "longsleeve",
           "warna": "PUTIH",
           "ukuran": "L",
-          "jumlah": 50
+          "jumlah": 75
         },
         {
           "idPermintaan": "44444444-1096-44b2-ab4b-6f4a1319c104",
@@ -26,6 +26,22 @@
           "warna": "BIRU",
           "ukuran": "XL",
           "jumlah": 100
+        },
+        {
+          "idPermintaan": "33333333-1096-44b2-ab4b-6f4a1319c103",
+          "kodeProduk": "LSP",
+          "kategoriSlug": "longsleeve",
+          "warna": "PUTIH",
+          "ukuran": "XL",
+          "jumlah": 100
+        },
+        {
+          "idPermintaan": "44444444-1096-44b2-ab4b-6f4a1319c104",
+          "kodeProduk": "LSB",
+          "kategoriSlug": "longsleeve",
+          "warna": "BIRU",
+          "ukuran": "L",
+          "jumlah": 75
         }
       ]
     }
