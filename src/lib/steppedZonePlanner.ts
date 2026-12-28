@@ -1910,7 +1910,9 @@ export async function planSteppedZonesTubular(
         }
         entry.totalQty += n;
         entry.sizes.add(
-          rowPk ? `${rowPk} ${sz.trim().toUpperCase()}` : sz.trim().toUpperCase(),
+          rowPk
+            ? `${rowPk} ${sz.trim().toUpperCase()}`
+            : sz.trim().toUpperCase(),
         );
       }
     }
