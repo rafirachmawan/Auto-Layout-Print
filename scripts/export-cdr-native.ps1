@@ -475,11 +475,15 @@ public static class CorelNativeCdrExporter {
                                 bool isClipRight = string.Equals(item.ClipHalf, "right", StringComparison.OrdinalIgnoreCase);
                                 bool hasClip = isClipLeft || isClipRight;
 
-                                // Scale uniformly BEFORE rotating so diagonal bounding boxes don't distort target size
+                                // Scale uniformly BEFORE rotating so 90°/270° and diagonal bounding boxes don't distort target size
                                 if (item.AllowResize && item.WCm > 0.01 && item.HCm > 0.01) {
+                                    double normRot = ((item.RotationDeg % 360.0) + 360.0) % 360.0;
+                                    bool isRightAngleSwap = Math.Abs(normRot - 90.0) < 0.1 || Math.Abs(normRot - 270.0) < 0.1;
                                     double targetUnrotW = hasClip
                                         ? (item.WCm * 2.0)
-                                        : (item.OrigWCm > 0.01 ? item.OrigWCm : item.WCm);
+                                        : (item.OrigWCm > 0.01
+                                            ? item.OrigWCm
+                                            : (isRightAngleSwap ? item.HCm : item.WCm));
                                     double curW = placedShape.SizeWidth;
                                     double curH = placedShape.SizeHeight;
                                     if (curW > 0.01 && curH > 0.01 && Math.Abs(curW - targetUnrotW) > 0.15) {
@@ -561,15 +565,22 @@ public static class CorelNativeCdrExporter {
                     if (placedShape == null) continue;
 
                     if (!alreadyTransformed) {
+                        // Resize fallback PNG items BEFORE rotating so 90°/270° and diagonal angles keep exact aspect ratio!
+                        if (!hasCdr && item.WCm > 0.01 && item.HCm > 0.01) {
+                            double normRot = ((item.RotationDeg % 360.0) + 360.0) % 360.0;
+                            bool isRightAngleSwap = Math.Abs(normRot - 90.0) < 0.1 || Math.Abs(normRot - 270.0) < 0.1;
+                            if (item.OrigWCm > 0.01 && item.OrigHCm > 0.01) {
+                                placedShape.SetSize(item.OrigWCm, item.OrigHCm);
+                            } else if (isRightAngleSwap) {
+                                placedShape.SetSize(item.HCm, item.WCm);
+                            } else {
+                                placedShape.SetSize(item.WCm, item.HCm);
+                            }
+                        }
                         // Apply clockwise rotation (CorelDRAW Rotate() is counter-clockwise, so negate)
                         if (Math.Abs(item.RotationDeg) > 0.01) {
                             placedShape.Rotate(-item.RotationDeg);
                         }
-                    }
-
-                    // Resize fallback PNG items (native CDR items with AllowResize were already scaled before rotation)
-                    if (!hasCdr && item.WCm > 0.01 && item.HCm > 0.01) {
-                        placedShape.SetSize(item.WCm, item.HCm);
                     }
 
                     double boxLeftCm = pageLeft + (mirrorExport ? (rollWidthCm - (item.XCm + item.WCm)) : item.XCm);
