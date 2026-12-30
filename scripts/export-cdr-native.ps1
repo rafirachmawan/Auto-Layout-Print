@@ -497,11 +497,7 @@ public static class CorelNativeCdrExporter {
                                 double preRotCX = placedShape.CenterX;
                                 double preRotCY = placedShape.CenterY;
                                 if (Math.Abs(item.RotationDeg) > 0.01) {
-                                    try {
-                                        placedShape.RotationCenterX = preRotCX;
-                                        placedShape.RotationCenterY = preRotCY;
-                                    } catch { }
-                                    placedShape.Rotate(-item.RotationDeg);
+                                    placedShape.RotateEx(-item.RotationDeg, preRotCX, preRotCY);
                                 }
                                 double pivotX = preRotCX;
                                 double pivotY = preRotCY;
@@ -1007,11 +1003,7 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
             $preRotCX = [double]$placedShape.CenterX
             $preRotCY = [double]$placedShape.CenterY
             if ([math]::Abs($item.RotationDeg) -gt 0.01) {
-                try {
-                    $placedShape.RotationCenterX = $preRotCX
-                    $placedShape.RotationCenterY = $preRotCY
-                } catch { }
-                $placedShape.Rotate(-$item.RotationDeg)
+                $placedShape.RotateEx(-$item.RotationDeg, $preRotCX, $preRotCY)
             }
 
             $boxLeftCm = $pageLeft + $(if ($mirrorExport) { $rollWidthCm - ($item.XCm + $item.WCm) } else { $item.XCm })
