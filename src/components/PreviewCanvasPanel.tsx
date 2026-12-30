@@ -18,6 +18,7 @@ import type { MarkerPreviewSummary } from '@/lib/exporters';
 import {
   DesignItem,
   GangSheetConfig,
+  MarkerBatch,
   MarkerZone,
   PackingResult,
 } from '@/types/gangsheet';
@@ -29,6 +30,9 @@ interface PreviewCanvasPanelProps {
   markerSummary?: MarkerPreviewSummary | null;
   markerZones?: MarkerZone[];
   markerSpreadingSteps?: string[];
+  markerBatches?: MarkerBatch[];
+  markerBatchIndex?: number;
+  onSelectMarkerBatch?: (idx: number) => void;
   isLoading?: boolean;
   loadingText?: string | null;
   isExportingPdf: boolean;
@@ -51,6 +55,9 @@ export function PreviewCanvasPanel({
   markerSummary = null,
   markerZones,
   markerSpreadingSteps,
+  markerBatches,
+  markerBatchIndex = 0,
+  onSelectMarkerBatch,
   isLoading = false,
   loadingText = null,
   isExportingPdf,
@@ -174,7 +181,15 @@ export function PreviewCanvasPanel({
           ];
 
     const sheetW = config.rollWidthCm * pxPerCm;
-    const sheetGapPx = sheetGapCm * pxPerCm;
+    const hasPerSheetZones = Boolean(
+      (markerBatches && markerBatches.some((b) => (b.zones?.length ?? 0) > 0)) ||
+        (markerZones && markerZones.length > 0),
+    );
+    const effectiveGapCm =
+      sheets.length > 1 && hasPerSheetZones
+        ? Math.max(sheetGapCm, 120)
+        : sheetGapCm;
+    const sheetGapPx = effectiveGapCm * pxPerCm;
 
     const originX = RULER_SIZE + pan.x;
     const originY = RULER_SIZE + pan.y;
@@ -405,8 +420,15 @@ export function PreviewCanvasPanel({
       ctx.strokeRect(sOriginX, sOriginY, sheetW, sH);
 
       // Stepped-Zone dividers & right-side labels (khusus mode Gelar Bertingkat)
-      if (sIdx === 0 && markerZones && markerZones.length > 0) {
-        for (const z of markerZones) {
+      const sheetZones =
+        markerBatches && markerBatches[sIdx]?.zones?.length
+          ? markerBatches[sIdx].zones
+          : sIdx === 0
+            ? markerZones
+            : undefined;
+      if (sheetZones && sheetZones.length > 0) {
+        const isCompSheet = markerBatches?.[sIdx]?.batchKind === 'complement';
+        for (const z of sheetZones) {
           const y0 = sOriginY + z.yStartCm * pxPerCm;
           const y1 = sOriginY + z.yEndCm * pxPerCm;
           const midY = (y0 + y1) / 2;
@@ -414,7 +436,7 @@ export function PreviewCanvasPanel({
           // Garis batas horizontal antar zona
           if (z.zoneIndex > 1) {
             ctx.save();
-            ctx.strokeStyle = '#f59e0b';
+            ctx.strokeStyle = isCompSheet ? '#10b981' : '#f59e0b';
             ctx.lineWidth = 2;
             ctx.setLineDash([6, 4]);
             ctx.beginPath();
@@ -427,7 +449,7 @@ export function PreviewCanvasPanel({
           // Bracket tipis & label di sisi kanan luar kain agar tidak menutupi pola
           ctx.save();
           const bracketX = sOriginX + sheetW + 6;
-          ctx.strokeStyle = '#d97706';
+          ctx.strokeStyle = isCompSheet ? '#059669' : '#d97706';
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.moveTo(bracketX, y0 + 2);
@@ -442,7 +464,9 @@ export function PreviewCanvasPanel({
           const bx = bracketX + 10;
           const bh = 18;
           const by = midY - bh / 2;
-          ctx.fillStyle = 'rgba(180, 83, 9, 0.92)';
+          ctx.fillStyle = isCompSheet
+            ? 'rgba(4, 120, 87, 0.92)'
+            : 'rgba(180, 83, 9, 0.92)';
           ctx.fillRect(bx, by, tw + 12, bh);
           ctx.fillStyle = '#ffffff';
           ctx.textAlign = 'left';
@@ -452,9 +476,12 @@ export function PreviewCanvasPanel({
         }
       }
 
-      // Canvas badge above/top-left when multiple canvases exist
+      // Canvas badge above/top-left when multiple layouts exist in 1 canvas
       if (sheets.length > 1) {
-        const label = `Kanvas ${sIdx + 1} (${s.lengthCm.toFixed(1)} cm)`;
+        const batchMeta = markerBatches?.[sIdx];
+        const label = batchMeta?.batchTitle
+          ? `Layout ${sIdx + 1} · ${batchMeta.batchTitle} (${s.lengthCm.toFixed(1)} cm · ${batchMeta.stacks} glr)`
+          : `Kanvas ${sIdx + 1} (${s.lengthCm.toFixed(1)} cm)`;
         ctx.save();
         ctx.font = 'bold 10px ui-sans-serif, system-ui, sans-serif';
         const textW = ctx.measureText(label).width;
@@ -557,7 +584,7 @@ export function PreviewCanvasPanel({
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('cm', RULER_SIZE / 2, RULER_SIZE / 2);
-  }, [config, result, pxPerCm, pan, imagesVersion, darkSheetBg, markerZones]);
+  }, [config, result, pxPerCm, pan, imagesVersion, darkSheetBg, markerZones, markerBatches]);
 
   // Redraw on resize
   useEffect(() => {
@@ -777,6 +804,46 @@ export function PreviewCanvasPanel({
           </div>
         </div>
       </div>
+
+      {markerBatches && markerBatches.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-indigo-200 bg-slate-50/90 px-4 py-1.5 text-[11px]">
+          <span className="font-semibold text-slate-500">
+            Detail Penjelasan (1 Kanvas · {markerBatches.length} Layout):
+          </span>
+          {markerBatches.map((b, idx) => {
+            const active = idx === markerBatchIndex;
+            const isComp = b.batchKind === 'complement';
+            const title = b.batchTitle
+              ? `Layout ${idx + 1} · ${b.batchTitle}`
+              : `Layout ${idx + 1}`;
+            return (
+              <button
+                key={b.batchIndex}
+                type="button"
+                onClick={() => onSelectMarkerBatch?.(idx)}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                  active
+                    ? isComp
+                      ? 'border-emerald-600 bg-emerald-600 text-white shadow-2xs'
+                      : 'border-indigo-600 bg-indigo-600 text-white shadow-2xs'
+                    : isComp
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <span>{title}</span>
+                <span
+                  className={`rounded px-1 text-[10px] font-normal ${
+                    active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {b.lengthCm.toFixed(1)} cm · {b.stacks} glr
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {markerSummary && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-indigo-200/80 bg-indigo-50/70 px-4 py-1.5 text-[11px] text-indigo-950">

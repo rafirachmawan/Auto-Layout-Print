@@ -1,3 +1,4 @@
+import { buildComplementCanvas } from "../../src/lib/complementPlanner";
 import { planSteppedZonesTubular } from "../../src/lib/steppedZonePlanner";
 import { type FoldPair } from "../../src/lib/tubularRowPacker";
 import type {
@@ -830,6 +831,157 @@ export async function packAgentMarker(
     }
   }
 
+  // Bangun Kanvas Pelengkap Sisa (terpisah dari Kanvas Utama) jika ada sisa bagian lepas
+  const complement = buildComplementCanvas(
+    primaryBatch,
+    designItems,
+    foldPairs,
+    allLookupItemsById,
+    gsConfig,
+    {
+      tubularMode: true,
+      allowSplit2: true,
+      ...(colorDemands.length > 0 ? { colorDemands } : {}),
+    },
+  );
+
+  let layoutPelengkap: PackOutcome["layoutPelengkap"];
+  let totalLengthPelengkapCm: number | undefined;
+  let totalGelaranPelengkapByColor: TotalGelaranByColor[] | undefined;
+
+  if (complement) {
+    const compBatch = complement.batch;
+    const compPlacedItems: SavedLayoutItem[] = compBatch.result.placedItems.map(
+      (p) => {
+        let sourceId = p.itemId;
+        let clipHalf: "left" | "right" | undefined;
+        if (sourceId.endsWith("__L")) {
+          sourceId = sourceId.slice(0, -3);
+          clipHalf = "left";
+        } else if (sourceId.endsWith("__R")) {
+          sourceId = sourceId.slice(0, -3);
+          clipHalf = "right";
+        }
+        const src = itemById.get(sourceId);
+        return {
+          fileName: src?.fileName ?? p.fileName,
+          ...(src?.idDesignPola ? { idDesignPola: src.idDesignPola } : {}),
+          ...(src?.partId !== undefined ? { partId: src.partId } : {}),
+          ...(src?.partLabel ? { partLabel: src.partLabel } : {}),
+          ...(src?.removeSubStaticId !== undefined
+            ? { removeSubStaticId: src.removeSubStaticId }
+            : {}),
+          sheetIndex: 0,
+          xCm: p.xCm,
+          yCm: p.yCm,
+          wCm: p.wCm,
+          hCm: p.hCm,
+          rotated: Boolean(p.rotated),
+          rotationDeg: p.rotationDeg ?? 0,
+          ...(clipHalf ? { clipHalf } : {}),
+        };
+      },
+    );
+
+    totalLengthPelengkapCm = compBatch.result.totalLengthCm;
+    if (complement.totalGelaranPelengkapByColor.length > 0) {
+      totalGelaranPelengkapByColor = complement.totalGelaranPelengkapByColor;
+    }
+
+    // Gabungkan tambahan pcs utuh hasil penggenapan sisa ke cadanganStok
+    if (hasColor && complement.addedWholePcsByColor.length > 0) {
+      const metaByGroup = new Map<
+        string,
+        { kodePola: string; kategoriSlug: string; ukuran: string }
+      >();
+      for (const p of permintaanList) {
+        const sz = p.ukuran.trim().toUpperCase();
+        const pk = getItemPatternKey(p);
+        const grpKey = pk ? `${pk} ${sz}` : sz;
+        if (!metaByGroup.has(grpKey)) {
+          metaByGroup.set(grpKey, {
+            kodePola: p.kodePola,
+            kategoriSlug: p.kategoriSlug,
+            ukuran: sz,
+          });
+        }
+        if (!metaByGroup.has(sz)) {
+          metaByGroup.set(sz, {
+            kodePola: p.kodePola,
+            kategoriSlug: p.kategoriSlug,
+            ukuran: sz,
+          });
+        }
+      }
+
+      for (const added of complement.addedWholePcsByColor) {
+        if (added.pcs <= 0) continue;
+        const mWarna = added.warna.match(/\(([^)]+)\)\s*$/);
+        const plainWarna = mWarna
+          ? mWarna[1].trim().toUpperCase()
+          : added.warna.trim().toUpperCase();
+        const grpUpper = added.groupLabel.trim().toUpperCase();
+        const meta = metaByGroup.get(grpUpper) ?? {
+          kodePola: "",
+          kategoriSlug: "",
+          ukuran: grpUpper,
+        };
+        const existing = cadanganStok.find(
+          (c) =>
+            c.kodePola === meta.kodePola &&
+            c.kategoriSlug === meta.kategoriSlug &&
+            c.ukuran === meta.ukuran &&
+            c.warna === plainWarna,
+        );
+        if (existing) {
+          existing.jumlah += added.pcs;
+        } else {
+          cadanganStok.push({
+            kodePola: meta.kodePola,
+            kategoriSlug: meta.kategoriSlug,
+            ukuran: meta.ukuran,
+            jumlah: added.pcs,
+            warna: plainWarna,
+          });
+        }
+      }
+    }
+
+    const compTotalKainMeter = Number(
+      (compBatch.totalFabricCm / 100).toFixed(2),
+    );
+    layoutPelengkap = {
+      design: [],
+      rollWidthCm: packConfig.rollWidthCm,
+      sideMarginCm: packConfig.sideMarginCm,
+      topBottomMarginCm: packConfig.topBottomMarginCm,
+      gapCm: packConfig.gapCm,
+      allowRotation: false,
+      totalLengthCm: compBatch.result.totalLengthCm,
+      totalItemsPlaced: compPlacedItems.length,
+      placedItems: compPlacedItems,
+      isTurbular: true,
+      efficiencyPercent: compBatch.result.efficiencyPercent,
+      totalGelaran: compBatch.stacks,
+      totalLapis: compBatch.fabricLayers ?? compBatch.stacks * 2,
+      totalKainMeter: compTotalKainMeter,
+      hasilSet: compBatch.setsPerLayer,
+      cadanganSet: compBatch.productionReport?.sisaBagian ?? 0,
+      targetSummary: `Pelengkap Sisa (+${compBatch.setsPerLayer} pcs utuh)`,
+      batchDetail: compBatch.summaryText,
+      ...(totalGelaranPelengkapByColor
+        ? { totalGelaranPerWarna: totalGelaranPelengkapByColor }
+        : {}),
+      ...(compBatch.zones ? { zones: compBatch.zones } : {}),
+      ...(compBatch.spreadingSteps
+        ? { spreadingSteps: compBatch.spreadingSteps }
+        : {}),
+      ...(compBatch.productionReport
+        ? { productionReport: compBatch.productionReport }
+        : {}),
+    };
+  }
+
   const finalStacks = steppedPlan.totalStacks;
   const fabricLayers = steppedPlan.totalFabricLayers ?? finalStacks * 2;
   const totalKainMeter = Number((steppedPlan.totalFabricCm / 100).toFixed(2));
@@ -852,6 +1004,15 @@ export async function packAgentMarker(
       : {}),
     ...(primaryBatch.efficiencySuggestion
       ? { efficiencySuggestion: primaryBatch.efficiencySuggestion }
+      : {}),
+    ...(layoutPelengkap
+      ? {
+          layoutPelengkap,
+          totalLengthPelengkapCm,
+          ...(totalGelaranPelengkapByColor
+            ? { totalGelaranPelengkapByColor }
+            : {}),
+        }
       : {}),
     layout: {
       design: [],

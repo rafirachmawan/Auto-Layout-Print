@@ -304,6 +304,10 @@ export interface MarkerProductionReport {
 
 export interface MarkerBatch {
   batchIndex: number;
+  /** Jenis kanvas: "primary" (Utama) atau "complement" (Pelengkap Sisa) */
+  batchKind?: "primary" | "complement";
+  /** Label singkat kanvas (mis. "Utama", "Pelengkap Sisa") */
+  batchTitle?: string;
   /** Jumlah gelaran (kain sarung: 1 gelaran = 2 lapis kain) */
   stacks: number;
   /** Jumlah lapis kain fisik (stacks * 2 jika kain sarung, else stacks) */

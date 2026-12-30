@@ -855,9 +855,6 @@ export async function exportPreviewOverviewPng(
     Math.min(12, Math.floor(2600 / Math.max(totalWcm, maxHcm)))
   );
 
-  const sheetW = Math.round(config.rollWidthCm * pxPerCm);
-  const sheetGapPx = Math.round(sheetGapCm * pxPerCm);
-  const padX = 36;
   const zones = markerSummary?.zones ?? [];
   const hasilJadiSummary = markerSummary?.hasilJadiSummary ?? [];
   const spreadingSteps = markerSummary?.spreadingSteps ?? [];
@@ -868,6 +865,13 @@ export async function exportPreviewOverviewPng(
   const hasSteps = spreadingSteps.length > 0;
   const hasSisaDetail = sisaDetail.length > 0;
   const hasSuggestion = Boolean(efficiencySuggestion);
+
+  const sheetW = Math.round(config.rollWidthCm * pxPerCm);
+  const sheetGapPx =
+    sheets.length > 1 && hasZones
+      ? Math.max(Math.round(sheetGapCm * pxPerCm), 580)
+      : Math.round(sheetGapCm * pxPerCm);
+  const padX = 36;
 
   const totalSheetsRowW =
     sheets.length * sheetW + (sheets.length - 1) * sheetGapPx;

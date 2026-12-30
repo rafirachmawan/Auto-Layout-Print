@@ -299,9 +299,99 @@ function traceOuterBoundary(
 }
 
 /**
+ * Dilates a binary grid outward by 1 cell (3x3 neighborhood) to provide
+ * a conservative outward safety buffer and bridge 1-cell anti-aliasing gaps.
+ */
+function dilateGridBy1(src: Uint8Array, w: number, h: number): Uint8Array {
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - 1);
+    const y1 = Math.min(h - 1, y + 1);
+    for (let x = 0; x < w; x++) {
+      if (!src[y * w + x]) continue;
+      const x0 = Math.max(0, x - 1);
+      const x1 = Math.min(w - 1, x + 1);
+      for (let ny = y0; ny <= y1; ny++) {
+        const row = ny * w;
+        for (let nx = x0; nx <= x1; nx++) {
+          out[row + nx] = 1;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Checks whether point (px, py) lies inside or on the boundary of a closed polygon ring.
+ */
+function pointInOrOnPolygon(px: number, py: number, ring: Point2D[]): boolean {
+  const n = ring.length;
+  let inside = false;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    // On-edge tolerance (~0.02 cm = 0.2 mm)
+    if (pointToSegmentDist([px, py], [xi, yi], [xj, yj]) <= 0.02) {
+      return true;
+    }
+    const intersect =
+      yi > py !== yj > py &&
+      px < ((xj - xi) * (py - yi)) / (yj - yi) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Counts how many solid cells belong to the largest 4-connected component.
+ */
+function largestComponentSize(data: Uint8Array, w: number, h: number): number {
+  const visited = new Uint8Array(w * h);
+  const queue = new Int32Array(w * h);
+  let best = 0;
+  for (let i = 0; i < w * h; i++) {
+    if (!data[i] || visited[i]) continue;
+    let head = 0;
+    let tail = 0;
+    queue[tail++] = i;
+    visited[i] = 1;
+    let count = 0;
+    while (head < tail) {
+      const idx = queue[head++];
+      count++;
+      const x = idx % w;
+      const y = (idx - x) / w;
+      if (x > 0 && data[idx - 1] && !visited[idx - 1]) {
+        visited[idx - 1] = 1;
+        queue[tail++] = idx - 1;
+      }
+      if (x + 1 < w && data[idx + 1] && !visited[idx + 1]) {
+        visited[idx + 1] = 1;
+        queue[tail++] = idx + 1;
+      }
+      if (y > 0 && data[idx - w] && !visited[idx - w]) {
+        visited[idx - w] = 1;
+        queue[tail++] = idx - w;
+      }
+      if (y + 1 < h && data[idx + w] && !visited[idx + w]) {
+        visited[idx + w] = 1;
+        queue[tail++] = idx + w;
+      }
+    }
+    if (count > best) best = count;
+  }
+  return best;
+}
+
+/**
  * Converts an item's AlphaMask (or rectangular fallback) into a clean, centered,
  * counter-clockwise simple polygon in cm coordinates (origin = artwork center (0,0)),
  * suitable for `sparrow` / `jagua-rs`.
+ *
+ * Strictly conservative: EVERY solid pixel of EVERY element inside the design group
+ * (including detached letters, flames, stars, and sharp corners) is guaranteed to lie
+ * inside the returned polygon so designs NEVER overlap in Sparrow nesting!
  */
 export function extractSimplePolygonCm(
   mask: AlphaMask | undefined,
@@ -350,13 +440,12 @@ export function extractSimplePolygonCm(
     }
   }
 
-  // Check if the largest component covers >= 90% of solid cells; if fragmented (e.g. text/logo),
-  // use convex hull of all solid cells so no detached piece is ever lost!
-  let totalSolid = 0;
-  for (let i = 0; i < grid.length; i++) if (grid[i]) totalSolid++;
-
-  const traced = traceOuterBoundary(grid, gw, gh);
-  if (!traced) return rectPoly();
+  // Dilate by 1 cell outward so polygon has a conservative outward cushion (~1-2 mm)
+  // and bridges 1-cell anti-aliasing gaps without shrinking sharp tips!
+  const dilated = dilateGridBy1(grid, gw, gh);
+  let totalDilatedSolid = 0;
+  for (let i = 0; i < dilated.length; i++) if (dilated[i]) totalDilatedSolid++;
+  if (totalDilatedSolid === 0) return rectPoly();
 
   // Convert grid coordinates (0..gw, 0..gh, Y-down) to centered cm coordinates (-hw..hw, -hh..hh, Y-down)
   const toCm = ([gx, gy]: Point2D): Point2D => [
@@ -364,14 +453,33 @@ export function extractSimplePolygonCm(
     Number(((gy / gh) * hCm - hh).toFixed(3)),
   ];
 
-  // Collect all solid boundary points in case we need convex hull fallback
-  const allCmPts: Point2D[] = [];
-  let compEstimate = 0;
+  // Collect OUTER CORNERS of all solid boundary cells (so convex hull NEVER shrinks inward!)
+  // and original solid boundary centers for strict containment verification.
+  const allOuterCornerPts: Point2D[] = [];
+  const origBoundaryCenters: Point2D[] = [];
   for (let y = 0; y < gh; y++) {
     for (let x = 0; x < gw; x++) {
+      if (dilated[y * gw + x]) {
+        const isEdge =
+          x === 0 ||
+          x === gw - 1 ||
+          y === 0 ||
+          y === gh - 1 ||
+          !dilated[y * gw + x - 1] ||
+          !dilated[y * gw + x + 1] ||
+          !dilated[(y - 1) * gw + x] ||
+          !dilated[(y + 1) * gw + x];
+        if (isEdge) {
+          allOuterCornerPts.push(
+            toCm([x, y]),
+            toCm([x + 1, y]),
+            toCm([x + 1, y + 1]),
+            toCm([x, y + 1]),
+          );
+        }
+      }
       if (grid[y * gw + x]) {
-        compEstimate++;
-        if (
+        const isOrigEdge =
           x === 0 ||
           x === gw - 1 ||
           y === 0 ||
@@ -379,33 +487,41 @@ export function extractSimplePolygonCm(
           !grid[y * gw + x - 1] ||
           !grid[y * gw + x + 1] ||
           !grid[(y - 1) * gw + x] ||
-          !grid[(y + 1) * gw + x]
-        ) {
-          allCmPts.push(toCm([x + 0.5, y + 0.5]));
+          !grid[(y + 1) * gw + x];
+        if (isOrigEdge) {
+          origBoundaryCenters.push(toCm([x + 0.5, y + 0.5]));
         }
       }
     }
   }
 
-  const rawRing = traced.map(toCm);
-
-  // Verify traced polygon area isn't missing large detached parts
-  const tracedArea = Math.abs(signedArea(rawRing));
-  const estSolidArea = (totalSolid / (gw * gh)) * wCm * hCm;
-  const useHullOnly = compEstimate === 0 || tracedArea < estSolidArea * 0.85;
+  // Only trace concave outer boundary if ALL dilated solid pixels form ONE single connected component!
+  // If ANY detached letter/star/flame/accent exists (even 1% of area!), use outer-corner Convex Hull
+  // so ZERO detached elements can ever be overlapped by another design.
+  const largestComp = largestComponentSize(dilated, gw, gh);
+  const isSingleComponent = largestComp === totalDilatedSolid;
 
   let ring: Point2D[] = [];
-  if (!useHullOnly) {
-    // Simplify to ~20-48 vertices with RDP (tolerance ~0.35cm preserves curved necks/hoods smoothly)
-    const eps = Math.max(0.25, Math.min(0.6, Math.min(wCm, hCm) * 0.012));
-    const simplified = simplifyClosedRing(rawRing, eps);
-    if (isValidSimplePolygon(simplified)) {
-      ring = simplified;
+  if (isSingleComponent) {
+    const traced = traceOuterBoundary(dilated, gw, gh);
+    if (traced) {
+      const rawRing = traced.map(toCm);
+      // Tighter conservative RDP tolerance (0.08–0.18 cm) so sharp corners don't get clipped inward
+      const eps = Math.max(0.08, Math.min(0.18, Math.min(wCm, hCm) * 0.004));
+      const simplified = simplifyClosedRing(rawRing, eps);
+      if (
+        isValidSimplePolygon(simplified) &&
+        origBoundaryCenters.every(([px, py]) =>
+          pointInOrOnPolygon(px, py, simplified),
+        )
+      ) {
+        ring = simplified;
+      }
     }
   }
 
   if (ring.length < 3) {
-    const hull = convexHull(allCmPts);
+    const hull = convexHull(allOuterCornerPts);
     ring = isValidSimplePolygon(hull) ? hull : rectPoly().slice(0, -1);
   }
 

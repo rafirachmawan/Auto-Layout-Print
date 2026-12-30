@@ -963,15 +963,45 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
 
             $outDoc.Activate()
             $outDoc.ReferencePoint = 3
+            if ($hasCdr -and $item.ResetMasterRotation) {
+                try {
+                    $origAngle = [double]$placedShape.RotationAngle
+                    if ([math]::Abs($origAngle) -gt 0.05 -and [math]::Abs($origAngle - 360.0) -gt 0.05) {
+                        $placedShape.RotationAngle = 0
+                    }
+                } catch { }
+            }
             $unrotW = [double]$placedShape.SizeWidth
             $unrotH = [double]$placedShape.SizeHeight
+            $isClipLeft = [string]::Equals([string]$item.ClipHalf, "left", [StringComparison]::OrdinalIgnoreCase)
+            $isClipRight = [string]::Equals([string]$item.ClipHalf, "right", [StringComparison]::OrdinalIgnoreCase)
+            $hasClip = $isClipLeft -or $isClipRight
+            $normRot = (($item.RotationDeg % 360.0) + 360.0) % 360.0
+            $isRightAngleSwap = ([math]::Abs($normRot - 90.0) -lt 0.1) -or ([math]::Abs($normRot - 270.0) -lt 0.1)
             if ($hasCdr -and $item.AllowResize -and $item.WCm -gt 0.01 -and $item.HCm -gt 0.01) {
-                $targetUnrotW = if ($item.OrigWCm -gt 0.01) { $item.OrigWCm } else { $item.WCm }
+                $targetUnrotW = if ($hasClip) {
+                    $item.WCm * 2.0
+                } elseif ($item.OrigWCm -gt 0.01) {
+                    $item.OrigWCm
+                } elseif ($isRightAngleSwap) {
+                    $item.HCm
+                } else {
+                    $item.WCm
+                }
                 if ($unrotW -gt 0.01 -and $unrotH -gt 0.01 -and [math]::Abs($unrotW - $targetUnrotW) -gt 0.15) {
                     $sc = $targetUnrotW / $unrotW
                     $placedShape.SetSize($unrotW * $sc, $unrotH * $sc)
                     $unrotW = $unrotW * $sc
                     $unrotH = $unrotH * $sc
+                }
+            }
+            if (-not $hasCdr -and $item.WCm -gt 0.01 -and $item.HCm -gt 0.01) {
+                if ($item.OrigWCm -gt 0.01 -and $item.OrigHCm -gt 0.01) {
+                    $placedShape.SetSize($item.OrigWCm, $item.OrigHCm)
+                } elseif ($isRightAngleSwap) {
+                    $placedShape.SetSize($item.HCm, $item.WCm)
+                } else {
+                    $placedShape.SetSize($item.WCm, $item.HCm)
                 }
             }
             $preRotCX = [double]$placedShape.CenterX
@@ -982,9 +1012,6 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
                     $placedShape.RotationCenterY = $preRotCY
                 } catch { }
                 $placedShape.Rotate(-$item.RotationDeg)
-            }
-            if (-not $hasCdr -and $item.WCm -gt 0.01 -and $item.HCm -gt 0.01) {
-                $placedShape.SetSize($item.WCm, $item.HCm)
             }
 
             $boxLeftCm = $pageLeft + $(if ($mirrorExport) { $rollWidthCm - ($item.XCm + $item.WCm) } else { $item.XCm })
@@ -997,6 +1024,31 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
                 $curCX = [double]$placedShape.CenterX
                 $placedShape.Flip(1)
                 $pivotX = 2.0 * $curCX - $preRotCX
+            }
+            if ($hasCdr -and $hasClip) {
+                try {
+                    $sx = [double]$placedShape.LeftX
+                    $sy = [double]$placedShape.TopY
+                    $sw = [double]$placedShape.SizeWidth
+                    $sh = [double]$placedShape.SizeHeight
+                    if ($sw -gt 0.2 -and $sh -gt 0.2) {
+                        $halfW = $sw * 0.5
+                        $rotIs180 = [math]::Abs($normRot - 180.0) -lt 1.0
+                        $keepLeft = $isClipLeft
+                        if ($rotIs180) { $keepLeft = -not $keepLeft }
+                        if ($mirrorExport) { $keepLeft = -not $keepLeft }
+                        $rx = if ($keepLeft) { $sx } else { $sx + $halfW }
+                        $clipRect = $outDoc.ActiveLayer.CreateRectangle($rx, $sy, $rx + $halfW, $sy - $sh)
+                        $clipRect.Fill.ApplyNoFill()
+                        $clipRect.Outline.SetNoOutline()
+                        $placedShape.AddToPowerClip($clipRect, 0)
+                        $placedShape = $clipRect
+                        $unrotW = $halfW
+                        $unrotH = $sh
+                        $pivotX = [double]$placedShape.CenterX
+                        $pivotY = [double]$placedShape.CenterY
+                    }
+                } catch { }
             }
             $pivotToLeft = [double]$placedShape.LeftX - $pivotX
             $pivotToTop = [double]$placedShape.TopY - $pivotY

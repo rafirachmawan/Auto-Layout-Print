@@ -427,7 +427,8 @@ function computeSteppedColorPlan(
         for (const [id, uq] of dZone.unitQtyById.entries()) {
           producedByItemColor.set(
             id,
-            (producedByItemColor.get(id) ?? 0) + uq * dZone.kOnTable * st * mult,
+            (producedByItemColor.get(id) ?? 0) +
+              uq * dZone.kOnTable * st * mult,
           );
         }
       }
@@ -1778,10 +1779,29 @@ export async function planSteppedZonesTubular(
         // (mis. L hanya PUTIH, XL hanya BIRU), WAJIB pecah per ukuran meski totalSl < 8
         // agar warna lain tidak ikut memotong ratusan lengan nyasar!
         if (bySize.size >= 2 && (totalSl >= 8 || sizeHasMultipleColors)) {
+          // Jangan duplikasi zona lengan jika ukuran tsb sudah punya zona lengan tunggal sendiri
+          // (mis. "Lengan Sisa (XL)") di daftar drafts!
+          const existingSingleSizeSleeves = new Set<string>();
+          for (const other of drafts) {
+            if (other === d || other.category !== "sleeve") continue;
+            const otherSizes = new Set(
+              other.items
+                .filter(
+                  (it) =>
+                    (other.unitQtyById.get(it.id) ?? 0) * other.kOnTable > 0,
+                )
+                .map((it) => getGroupLabel(it)),
+            );
+            if (otherSizes.size === 1) {
+              for (const osz of otherSizes) existingSingleSizeSleeves.add(osz);
+            }
+          }
+
           const perSizeZones: ZoneDraft[] = [];
           let addedLen = 0;
           let allOk = true;
           for (const [sz, szItems] of bySize.entries()) {
+            if (existingSingleSizeSleeves.has(sz)) continue;
             const szMap = new Map<string, number>();
             for (const it of szItems) szMap.set(it.id, 1);
             let slotsLeft = 5 - szItems.length;
@@ -1793,10 +1813,11 @@ export async function planSteppedZonesTubular(
               idx++;
             }
             const szPack = packSingleZone(szItems, szMap, 1, !fastMode);
+            const minSleeveSplitEff = sizeHasMultipleColors ? 82.0 : 95.0;
             if (
               szPack.result.unplacedItemIds.length > 0 ||
               szPack.result.totalLengthCm <= 0 ||
-              szPack.result.efficiencyPercent < 95.0
+              szPack.result.efficiencyPercent < minSleeveSplitEff
             ) {
               allOk = false;
               break;
@@ -2315,7 +2336,128 @@ export async function planSteppedZonesTubular(
               b.z.lengthCm - a.z.lengthCm,
           );
 
+          // Gabungkan zona Badan bersebelahan yang memiliki warna & jumlah gelaran SAMA PERSIS
+          // (mis. 2 zona Badan M masing-masing 9 glr) menjadi 1 zona 2-baris agar otomatis ADU BAHU!
+          const colorStacksSig = (z: MarkerZone): string =>
+            (z.colorStacks ?? [])
+              .map((cs) => `${cs.warna}:${cs.stacks}`)
+              .sort()
+              .join("|");
+
+          let mergedAnyBodyPair = false;
+          const coalescedPairs: Array<{ z: MarkerZone; d: ZoneDraft }> = [];
+          for (let i = 0; i < activePairs.length; ) {
+            const cur = activePairs[i];
+            if (cur.z.category === "body") {
+              const sig = colorStacksSig(cur.z);
+              let j = i + 1;
+              while (
+                j < activePairs.length &&
+                activePairs[j].z.category === "body" &&
+                colorStacksSig(activePairs[j].z) === sig
+              ) {
+                j++;
+              }
+              if (j - i >= 2) {
+                const run = activePairs.slice(i, j);
+                const mergedItems: DesignItem[] = [];
+                const seenItemIds = new Set<string>();
+                const mergedQty = new Map<string, number>();
+                let sumLen = 0;
+                for (const r of run) {
+                  sumLen += r.d.pack.result.totalLengthCm;
+                  for (const it of r.d.items) {
+                    if (!seenItemIds.has(it.id)) {
+                      seenItemIds.add(it.id);
+                      mergedItems.push(it);
+                    }
+                    const q = (r.d.unitQtyById.get(it.id) ?? 0) * r.d.kOnTable;
+                    if (q > 0) {
+                      mergedQty.set(it.id, (mergedQty.get(it.id) ?? 0) + q);
+                    }
+                  }
+                }
+                const mergedPack = packSingleZone(
+                  mergedItems,
+                  mergedQty,
+                  1,
+                  !fastMode,
+                );
+                if (
+                  mergedPack.result.unplacedItemIds.length === 0 &&
+                  mergedPack.result.totalLengthCm > 0 &&
+                  mergedPack.result.totalLengthCm <= sumLen + 0.05
+                ) {
+                  const newLen = mergedPack.result.totalLengthCm;
+                  const savedLen = Math.max(0, sumLen - newLen);
+                  const newZoneFabric = Number(
+                    (newLen * cur.z.stacks).toFixed(2),
+                  );
+                  const sizeLabels = Array.from(
+                    new Set(mergedItems.map((it) => getGroupLabel(it))),
+                  );
+                  const mergedLabel =
+                    sizeLabels.length === 1
+                      ? `Badan ${sizeLabels[0]}`
+                      : `Badan (${sizeLabels.join(" + ")})`;
+
+                  // Kurangi pemakaian kain warna terkait sesuai penghematan adu bahu
+                  if (savedLen > 0.001 && productionReport.byColor) {
+                    for (const cs of cur.z.colorStacks ?? []) {
+                      const cRep = productionReport.byColor.find(
+                        (c) => c.warna === cs.warna,
+                      );
+                      if (cRep) {
+                        cRep.totalFabricCm = Number(
+                          Math.max(
+                            0,
+                            cRep.totalFabricCm - savedLen * cs.stacks,
+                          ).toFixed(2),
+                        );
+                      }
+                    }
+                    finalBatchFabricCm = Number(
+                      Math.max(
+                        0,
+                        finalBatchFabricCm - savedLen * cur.z.stacks,
+                      ).toFixed(2),
+                    );
+                  }
+
+                  coalescedPairs.push({
+                    z: {
+                      ...cur.z,
+                      label: mergedLabel,
+                      lengthCm: newLen,
+                      efficiencyPercent: mergedPack.result.efficiencyPercent,
+                      zoneFabricCm: newZoneFabric,
+                    },
+                    d: {
+                      ...cur.d,
+                      label: mergedLabel,
+                      items: mergedItems,
+                      unitQtyById: mergedQty,
+                      kOnTable: 1,
+                      pack: mergedPack,
+                    },
+                  });
+                  mergedAnyBodyPair = true;
+                  i = j;
+                  continue;
+                }
+              }
+            }
+            coalescedPairs.push(cur);
+            i++;
+          }
+
+          if (mergedAnyBodyPair) {
+            activePairs.length = 0;
+            activePairs.push(...coalescedPairs);
+          }
+
           const needsRepack =
+            mergedAnyBodyPair ||
             activePairs.length !== zones.length ||
             activePairs.some((p, idx) => p.z !== zones[idx]);
 

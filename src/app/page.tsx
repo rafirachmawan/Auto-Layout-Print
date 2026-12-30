@@ -117,6 +117,38 @@ interface SavedLayoutPayload {
   efficiencySuggestion?: EfficiencySuggestion;
 }
 
+function extractSavedComplementLayout(
+  raw: unknown,
+): SavedLayoutPayload | null {
+  const visit = (value: unknown): SavedLayoutPayload | null => {
+    if (!value || typeof value !== "object") return null;
+    if (Array.isArray(value)) {
+      for (const el of value) {
+        const found = visit(el);
+        if (found) return found;
+      }
+      return null;
+    }
+    const obj = value as Record<string, unknown>;
+    if (obj.layoutPelengkap) {
+      return extractSavedLayout({
+        layout: obj.layoutPelengkap,
+        ...(obj.totalGelaranPelengkap
+          ? { totalGelaran: obj.totalGelaranPelengkap }
+          : {}),
+      });
+    }
+    if (Array.isArray(obj.orders)) {
+      for (const o of obj.orders) {
+        const found = visit(o);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+  return visit(raw);
+}
+
 function extractSavedLayout(raw: unknown): SavedLayoutPayload | null {
   const visit = (value: unknown): SavedLayoutPayload | null => {
     if (!value || typeof value !== "object") return null;
@@ -860,6 +892,7 @@ export default function HomePage() {
         const rawParsed = JSON.parse(text) as unknown;
         const orders = Array.isArray(rawParsed) ? rawParsed : [rawParsed];
         const savedLayout = extractSavedLayout(rawParsed);
+        const savedComplementLayout = extractSavedComplementLayout(rawParsed);
 
         // Ekstrak daftar permintaan per warna + kodeProduk jika ada di payload BE AJT (`pola[].permintaan[]`) atau output `.agent` (`targetStok[]`)
         const extractedColorMap = new Map<
@@ -1128,7 +1161,10 @@ export default function HomePage() {
 
             if (allMatched && mappedPlaced.length > 0) {
               const isTubularSaved = Boolean(
-                savedLayout.isTurbular ?? savedLayout.isTubular ?? false,
+                savedLayout.isTurbular ??
+                  savedLayout.isTubular ??
+                  (savedLayout.placedItems.some((p) => Boolean(p.clipHalf)) ||
+                    Boolean(savedLayout.zones && savedLayout.zones.length > 0)),
               );
               // Isi otomatis qty tiap item dari targetSummary (mis. "XL: 5 · L: 8 (52 bagian)")
               if (isMarkerSavedLayout && savedLayout.targetSummary) {
@@ -1247,47 +1283,212 @@ export default function HomePage() {
                   typeof savedLayout.totalKainMeter === "number"
                     ? Number((savedLayout.totalKainMeter * 100).toFixed(2))
                     : Number((totalLengthCm * stacks).toFixed(2));
-                const importedPlan: MarkerPlan = {
-                  batches: [
-                    {
-                      batchIndex: 0,
-                      stacks,
-                      fabricLayers,
+                const importedBatches: MarkerPlan["batches"] = [
+                  {
+                    batchIndex: 0,
+                    ...(savedComplementLayout
+                      ? { batchKind: "primary" as const, batchTitle: "Utama" }
+                      : {}),
+                    stacks,
+                    fabricLayers,
+                    setsPerLayer: Math.max(
+                      1,
+                      Math.round(
+                        (savedLayout.hasilSet ?? stacks) /
+                          Math.max(1, isTubularSaved ? stacks * 2 : stacks),
+                      ),
+                    ),
+                    lengthCm: totalLengthCm,
+                    totalFabricCm,
+                    summaryText:
+                      savedLayout.batchDetail ||
+                      `${mappedPlaced.length} pola di meja`,
+                    splitItems: Array.from(splitSourceIds)
+                      .map((id) => virtualItemsMap.get(id)?.fileName)
+                      .filter((n): n is string => Boolean(n)),
+                    ...(savedLayout.zones ? { zones: savedLayout.zones } : {}),
+                    ...(savedLayout.spreadingSteps
+                      ? { spreadingSteps: savedLayout.spreadingSteps }
+                      : {}),
+                    ...(savedLayout.productionReport
+                      ? { productionReport: savedLayout.productionReport }
+                      : {}),
+                    ...(savedLayout.efficiencySuggestion
+                      ? {
+                          efficiencySuggestion:
+                            savedLayout.efficiencySuggestion,
+                        }
+                      : {}),
+                    result: savedResult,
+                  },
+                ];
+
+                let combinedTotalFabricCm = totalFabricCm;
+
+                if (
+                  savedComplementLayout &&
+                  savedComplementLayout.placedItems.length > 0
+                ) {
+                  const compCounters = new Map<string, number>();
+                  const compMappedPlaced: PlacedItem[] = [];
+                  const compSplitIds = new Set<string>();
+                  let compArtworkArea = 0;
+                  let compAllMatched = true;
+
+                  for (const sp of savedComplementLayout.placedItems) {
+                    let matched: DesignItem | undefined;
+                    const resolvedLink =
+                      sp.linkDesign?.trim() ||
+                      (sp.idDesignPola
+                        ? designLinkById.get(sp.idDesignPola.trim())
+                        : undefined);
+                    if (resolvedLink && sp.partId !== undefined) {
+                      matched = byLinkAndPartId.get(
+                        `${resolvedLink}|${sp.partId}`,
+                      )?.[0];
+                    }
+                    if (!matched && sp.partId !== undefined) {
+                      matched = byPartId.get(sp.partId)?.[0];
+                    }
+                    if (!matched) {
+                      matched = byName.get(sp.fileName)?.[0];
+                    }
+                    if (!matched) {
+                      compAllMatched = false;
+                      break;
+                    }
+
+                    let renderItem = matched;
+                    if (sp.clipHalf === "left" || sp.clipHalf === "right") {
+                      let halves = splitCache.get(matched.id);
+                      if (!halves) {
+                        halves = await splitDesignItemInHalf(matched);
+                        splitCache.set(matched.id, halves);
+                        virtualItemsMap.set(halves[0].id, halves[0]);
+                        virtualItemsMap.set(halves[1].id, halves[1]);
+                      }
+                      splitSourceIds.add(matched.id);
+                      compSplitIds.add(matched.id);
+                      renderItem = sp.clipHalf === "left" ? halves[0] : halves[1];
+                    }
+
+                    const cnt = (compCounters.get(renderItem.id) ?? 0) + 1;
+                    compCounters.set(renderItem.id, cnt);
+                    compArtworkArea += sp.wCm * sp.hCm;
+                    compMappedPlaced.push({
+                      instanceId: `comp_${renderItem.id}_${cnt}`,
+                      itemId: renderItem.id,
+                      fileName: renderItem.fileName,
+                      sheetIndex: sp.sheetIndex ?? 0,
+                      xCm: sp.xCm,
+                      yCm: sp.yCm,
+                      wCm: sp.wCm,
+                      hCm: sp.hCm,
+                      rotated: Boolean(sp.rotated),
+                      rotationDeg: Number(sp.rotationDeg) || 0,
+                      ...(sp.origWCm !== undefined ? { origWCm: sp.origWCm } : {}),
+                      ...(sp.origHCm !== undefined ? { origHCm: sp.origHCm } : {}),
+                      ...(sp.centerOffsetXCm !== undefined
+                        ? { centerOffsetXCm: sp.centerOffsetXCm }
+                        : {}),
+                      ...(sp.centerOffsetYCm !== undefined
+                        ? { centerOffsetYCm: sp.centerOffsetYCm }
+                        : {}),
+                    });
+                  }
+
+                  if (compAllMatched && compMappedPlaced.length > 0) {
+                    const compLenCm = savedComplementLayout.totalLengthCm;
+                    const compLenM = Number((compLenCm / 100).toFixed(2));
+                    const compFilmArea = nextConfig.rollWidthCm * compLenCm;
+                    const compStacks = Math.max(
+                      1,
+                      savedComplementLayout.totalGelaran ?? 1,
+                    );
+                    const compLayers =
+                      savedComplementLayout.totalLapis ??
+                      (isTubularSaved ? compStacks * 2 : compStacks);
+                    const compFabricCm =
+                      savedComplementLayout.totalKainMeter !== undefined
+                        ? Number(
+                            (savedComplementLayout.totalKainMeter * 100).toFixed(2),
+                          )
+                        : Number((compLenCm * compStacks).toFixed(2));
+                    combinedTotalFabricCm = Number(
+                      (combinedTotalFabricCm + compFabricCm).toFixed(2),
+                    );
+                    const compResult: PackingResult = {
+                      placedItems: compMappedPlaced,
+                      sheets:
+                        compLenCm > 0
+                          ? [
+                              {
+                                sheetIndex: 0,
+                                lengthCm: compLenCm,
+                                itemsCount: compMappedPlaced.length,
+                              },
+                            ]
+                          : [],
+                      unplacedItemIds: [],
+                      totalItemsPlaced: compMappedPlaced.length,
+                      totalLengthCm: compLenCm,
+                      totalLengthMeter: compLenM,
+                      efficiencyPercent:
+                        savedComplementLayout.efficiencyPercent ??
+                        (compFilmArea > 0
+                          ? Number(
+                              Math.min(
+                                100,
+                                (compArtworkArea / compFilmArea) * 100,
+                              ).toFixed(1),
+                            )
+                          : 0),
+                      estimatedPrice: Number(
+                        (compLenM * nextConfig.pricePerMeter).toFixed(2),
+                      ),
+                      computeTimeMs: 0,
+                    };
+                    importedBatches.push({
+                      batchIndex: 1,
+                      batchKind: "complement",
+                      batchTitle: "Pelengkap Sisa",
+                      stacks: compStacks,
+                      fabricLayers: compLayers,
                       setsPerLayer: Math.max(
                         1,
-                        Math.round(
-                          (savedLayout.hasilSet ?? stacks) /
-                            Math.max(1, isTubularSaved ? stacks * 2 : stacks),
-                        ),
+                        savedComplementLayout.hasilSet ?? compMappedPlaced.length,
                       ),
-                      lengthCm: totalLengthCm,
-                      totalFabricCm,
+                      lengthCm: compLenCm,
+                      totalFabricCm: compFabricCm,
                       summaryText:
-                        savedLayout.batchDetail ||
-                        `${mappedPlaced.length} pola di meja`,
-                      splitItems: Array.from(splitSourceIds)
+                        savedComplementLayout.batchDetail ||
+                        `${compMappedPlaced.length} pola pelengkap`,
+                      splitItems: Array.from(compSplitIds)
                         .map((id) => virtualItemsMap.get(id)?.fileName)
                         .filter((n): n is string => Boolean(n)),
-                      ...(savedLayout.zones ? { zones: savedLayout.zones } : {}),
-                      ...(savedLayout.spreadingSteps
-                        ? { spreadingSteps: savedLayout.spreadingSteps }
+                      ...(savedComplementLayout.zones
+                        ? { zones: savedComplementLayout.zones }
                         : {}),
-                      ...(savedLayout.productionReport
-                        ? { productionReport: savedLayout.productionReport }
+                      ...(savedComplementLayout.spreadingSteps
+                        ? { spreadingSteps: savedComplementLayout.spreadingSteps }
                         : {}),
-                      ...(savedLayout.efficiencySuggestion
+                      ...(savedComplementLayout.productionReport
                         ? {
-                            efficiencySuggestion:
-                              savedLayout.efficiencySuggestion,
+                            productionReport:
+                              savedComplementLayout.productionReport,
                           }
                         : {}),
-                      result: savedResult,
-                    },
-                  ],
+                      result: compResult,
+                    });
+                  }
+                }
+
+                const importedPlan: MarkerPlan = {
+                  batches: importedBatches,
                   totalStacks: stacks,
                   totalFabricLayers: fabricLayers,
                   tubularMode: isTubularSaved,
-                  totalFabricCm,
+                  totalFabricCm: combinedTotalFabricCm,
                   baseSummaryText:
                     savedLayout.targetSummary || `${mappedPlaced.length} pola`,
                   splitSourceIds: Array.from(splitSourceIds),
@@ -1788,9 +1989,18 @@ export default function HomePage() {
       prev.forEach((i) => URL.revokeObjectURL(i.objectUrl));
       return [];
     });
+    setMarkerMode(false);
     setMarkerPlan(null);
-    setMarkerVirtualItems([]);
+    setMarkerVirtualItems((prev) => {
+      prev.forEach((i) => {
+        if (i.id.endsWith("__L") || i.id.endsWith("__R")) {
+          URL.revokeObjectURL(i.objectUrl);
+        }
+      });
+      return [];
+    });
     setMarkerBatchIndex(0);
+    setMarkerColorDemands([]);
     setUploadError(null);
     setExportError(null);
   }, []);
@@ -1812,7 +2022,51 @@ export default function HomePage() {
     markerMode && activeMarkerBatch && markerVirtualItems.length > 0
       ? markerVirtualItems
       : items;
-  const displayResult = activeMarkerBatch ? activeMarkerBatch.result : result;
+  const hasDualMarkerCanvas = Boolean(
+    markerMode &&
+      markerPlan &&
+      markerPlan.batches.length === 2 &&
+      markerPlan.batches[1]?.batchKind === "complement",
+  );
+
+  const displayResult = useMemo<PackingResult>(() => {
+    if (hasDualMarkerCanvas && markerPlan) {
+      const b0 = markerPlan.batches[0];
+      const b1 = markerPlan.batches[1];
+      const mergedPlaced: PlacedItem[] = [
+        ...b0.result.placedItems.map((p) => ({ ...p, sheetIndex: 0 })),
+        ...b1.result.placedItems.map((p) => ({ ...p, sheetIndex: 1 })),
+      ];
+      const combinedLenCm = Number((b0.lengthCm + b1.lengthCm).toFixed(2));
+      return {
+        placedItems: mergedPlaced,
+        sheets: [
+          {
+            sheetIndex: 0,
+            lengthCm: b0.lengthCm,
+            itemsCount: b0.result.placedItems.length,
+          },
+          {
+            sheetIndex: 1,
+            lengthCm: b1.lengthCm,
+            itemsCount: b1.result.placedItems.length,
+          },
+        ],
+        unplacedItemIds: [],
+        totalItemsPlaced: mergedPlaced.length,
+        totalLengthCm: combinedLenCm,
+        totalLengthMeter: Number((combinedLenCm / 100).toFixed(2)),
+        efficiencyPercent: activeMarkerBatch
+          ? activeMarkerBatch.result.efficiencyPercent
+          : b0.result.efficiencyPercent,
+        estimatedPrice: Number(
+          ((combinedLenCm / 100) * config.pricePerMeter).toFixed(2),
+        ),
+        computeTimeMs: b0.result.computeTimeMs + b1.result.computeTimeMs,
+      };
+    }
+    return activeMarkerBatch ? activeMarkerBatch.result : result;
+  }, [hasDualMarkerCanvas, markerPlan, activeMarkerBatch, result, config.pricePerMeter]);
 
   const handleUpdateItemSizeGroup = useCallback(
     (id: string, sizeGroup: string) => {
@@ -2015,9 +2269,15 @@ export default function HomePage() {
     setExportError(null);
     setIsExportingCdr(true);
     try {
-      await exportCdrNativeCmyk(exportItems, config, displayResult, namaLayout, {
-        drawPageBorder: markerMode,
-      });
+      await exportCdrNativeCmyk(
+        exportItems,
+        config,
+        displayResult,
+        namaLayout.trim(),
+        {
+          drawPageBorder: markerMode,
+        },
+      );
     } catch (err) {
       setExportError(
         err instanceof Error ? err.message : "Gagal mengekspor CDR CMYK 1:1.",
@@ -2025,7 +2285,13 @@ export default function HomePage() {
     } finally {
       setIsExportingCdr(false);
     }
-  }, [exportItems, config, displayResult, namaLayout, markerMode]);
+  }, [
+    exportItems,
+    config,
+    displayResult,
+    namaLayout,
+    markerMode,
+  ]);
 
   const handleExportJson = useCallback(() => {
     if (!namaLayout.trim()) {
@@ -2060,7 +2326,9 @@ export default function HomePage() {
           ? `${batchProduced} set (0 lebih)`
           : `${batchProduced} set (0 lebih)`;
     return {
-      batchLabel: `Batch ${activeMarkerBatch.batchIndex + 1}/${markerPlan.batches.length}`,
+      batchLabel: activeMarkerBatch.batchTitle
+        ? `Layout ${activeMarkerBatch.batchIndex + 1} · ${activeMarkerBatch.batchTitle}`
+        : `Batch ${activeMarkerBatch.batchIndex + 1}/${markerPlan.batches.length}`,
       stacks: activeMarkerBatch.stacks,
       fabricLayers:
         activeMarkerBatch.fabricLayers ??
@@ -2239,6 +2507,13 @@ export default function HomePage() {
             markerSummary={activeMarkerSummary}
             markerZones={activeMarkerBatch?.zones}
             markerSpreadingSteps={activeMarkerBatch?.spreadingSteps}
+            markerBatches={
+              markerMode && markerPlan && markerPlan.batches.length > 1
+                ? markerPlan.batches
+                : undefined
+            }
+            markerBatchIndex={markerBatchIndex}
+            onSelectMarkerBatch={setMarkerBatchIndex}
             isLoading={isProcessingFiles || isPlanningMarker || (!markerMode && isPacking)}
             loadingText={
               isProcessingFiles

@@ -41,8 +41,16 @@ export interface JobSuccess {
   efficiencySuggestion?: EfficiencySuggestion;
   /** Panduan urutan gelar (duplikat dari layout.spreadingSteps di level atas) */
   spreadingSteps?: string[];
-  /** Koordinat penempatan untuk disimpan di BE AJT agar PC .print 100% identik */
+  /** Panjang Kanvas Pelengkap Sisa (cm), hanya muncul jika Kanvas Utama ada sisa bagian lepas */
+  totalLengthPelengkapCm?: number;
+  /** Rincian tumpukan per warna khusus Kanvas Pelengkap Sisa */
+  totalGelaranPelengkap?: TotalGelaranByColor[];
+  /** Panduan urutan gelar khusus Kanvas Pelengkap Sisa */
+  spreadingStepsPelengkap?: string[];
+  /** Koordinat penempatan Kanvas Utama untuk disimpan di BE AJT agar PC .print 100% identik */
   layout: SavedLayout;
+  /** Koordinat penempatan Kanvas Pelengkap Sisa (terpisah dari Kanvas Utama) */
+  layoutPelengkap?: SavedLayout;
 }
 
 function normalizeSize(value: string): string {
@@ -324,6 +332,13 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
       ? Number((exactLengthCm + config.lengthSafetyCm).toFixed(1))
       : 0;
 
+  const plannedPelengkapCm =
+    outcome.totalLengthPelengkapCm && outcome.totalLengthPelengkapCm > 0
+      ? Number(
+          (outcome.totalLengthPelengkapCm + config.lengthSafetyCm).toFixed(1),
+        )
+      : undefined;
+
   const result: JobSuccess = {
     ok: true,
     idPermintaanPola: job.idPermintaanPola,
@@ -332,8 +347,14 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
     rollWidthCm: job.lebar,
     totalPieces: outcome.totalItemsPlaced,
     computeTimeMs: Math.round(performance.now() - started),
+    ...(plannedPelengkapCm !== undefined
+      ? { totalLengthPelengkapCm: plannedPelengkapCm }
+      : {}),
     ...(outcome.totalGelaranByColor
       ? { totalGelaran: outcome.totalGelaranByColor }
+      : {}),
+    ...(outcome.totalGelaranPelengkapByColor
+      ? { totalGelaranPelengkap: outcome.totalGelaranPelengkapByColor }
       : {}),
     ...(outcome.cadanganStok ? { cadanganStok: outcome.cadanganStok } : {}),
     ...(outcome.targetStok ? { targetStok: outcome.targetStok } : {}),
@@ -343,10 +364,21 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
     ...(outcome.layout.spreadingSteps
       ? { spreadingSteps: outcome.layout.spreadingSteps }
       : {}),
+    ...(outcome.layoutPelengkap?.spreadingSteps
+      ? { spreadingStepsPelengkap: outcome.layoutPelengkap.spreadingSteps }
+      : {}),
     layout: {
       ...outcome.layout,
       design: designs,
     },
+    ...(outcome.layoutPelengkap
+      ? {
+          layoutPelengkap: {
+            ...outcome.layoutPelengkap,
+            design: designs,
+          },
+        }
+      : {}),
   };
 
   log.info("Job selesai", {

@@ -240,6 +240,10 @@ export interface PackOutcome {
   unplaced: string[];
   computeTimeMs: number;
   layout: SavedLayout;
+  /** Kanvas terpisah untuk melengkapi sisa bagian lepas dari Kanvas Utama (hanya ada jika ada sisa) */
+  layoutPelengkap?: SavedLayout;
+  totalLengthPelengkapCm?: number;
+  totalGelaranPelengkapByColor?: TotalGelaranByColor[];
   /** Rincian khusus Mode Pola Potong multi-warna untuk dikirim di level atas job:status BE AJT */
   totalGelaranByColor?: TotalGelaranByColor[];
   cadanganStok?: CadanganStokEntry[];

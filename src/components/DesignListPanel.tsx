@@ -1463,7 +1463,10 @@ export function DesignListPanel({
                             >
                               <div className="flex items-center justify-between font-semibold">
                                 <span>
-                                  Batch {idx + 1}: {b.stacks}{" "}
+                                  {b.batchTitle
+                                    ? `Layout ${idx + 1} · ${b.batchTitle}`
+                                    : `Batch ${idx + 1}`}
+                                  : {b.stacks}{" "}
                                   {markerPlan.tubularMode
                                     ? `gelaran (${b.fabricLayers ?? b.stacks * 2} lapis)`
                                     : "tumpuk"}

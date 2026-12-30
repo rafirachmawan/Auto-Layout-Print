@@ -1,3 +1,4 @@
+import { buildComplementCanvas } from "@/lib/complementPlanner";
 import { splitDesignItemInHalf } from "@/lib/markerSplit";
 import { extractSimplePolygonCm } from "@/lib/polygonContour";
 import { planSteppedZonesTubular } from "@/lib/steppedZonePlanner";
@@ -514,6 +515,40 @@ export async function planMarkerLayers(
         onProgress,
       },
     );
+
+    // Jika Kanvas Utama menyisakan bagian lepas, otomatis buat Kanvas 2 (Pelengkap Sisa) terpisah
+    if (plan.batches.length > 0) {
+      const complement = buildComplementCanvas(
+        plan.batches[0],
+        enabledItems,
+        foldPairs,
+        allLookupItemsById,
+        config,
+        {
+          tubularMode,
+          allowSplit2,
+          colorDemands,
+        },
+      );
+      if (complement) {
+        plan.batches[0] = {
+          ...plan.batches[0],
+          batchKind: "primary",
+          batchTitle: "Utama",
+        };
+        plan.batches.push(complement.batch);
+        plan.totalFabricCm = Number(
+          (plan.totalFabricCm + complement.batch.totalFabricCm).toFixed(2),
+        );
+        for (const fid of complement.usedFoldIds) {
+          usedFoldIds.add(fid);
+          if (!plan.splitSourceIds.includes(fid)) {
+            plan.splitSourceIds.push(fid);
+          }
+        }
+      }
+    }
+
     for (const [sourceId, pair] of foldPairs.entries()) {
       if (usedFoldIds.has(sourceId)) {
         virtualMap.set(pair.leftHalf.id, pair.leftHalf);
