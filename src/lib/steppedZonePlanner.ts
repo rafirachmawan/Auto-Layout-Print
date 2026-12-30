@@ -59,6 +59,63 @@ function getPartDisplayCategory(item: DesignItem): string {
   return classifyPart(item) === "body" ? "Badan" : "Lengan";
 }
 
+/**
+ * Memecah total sisa dari 1 pool (mis. Lengan Kanan + Lengan Kiri = +4 atau +5)
+ * kembali ke nama bagian asli dari QR (persis sesuai teks QR, tanpa memaksa uppercase).
+ * - Jika genap (mis. 4): dibagi rata (2 Kanan, 2 Kiri).
+ * - Jika ganjil (mis. 5): bagi rata + sisa (+1) diberikan ke bagian yang paling banyak terpotong di meja.
+ */
+function splitPoolExcessByOriginalPart(
+  poolItems: DesignItem[],
+  excessCount: number,
+  producedByItemId: Map<string, number>,
+): Array<{ label: string; count: number }> {
+  if (excessCount <= 0 || poolItems.length === 0) return [];
+
+  const labelProdMap = new Map<string, number>();
+  const labelOrder: string[] = [];
+  for (const it of poolItems) {
+    const rawLabel =
+      it.partLabel && it.partLabel.trim().length > 0
+        ? it.partLabel.trim().replace(/\s+/g, " ")
+        : getPartDisplayCategory(it);
+    if (!labelProdMap.has(rawLabel)) {
+      labelOrder.push(rawLabel);
+      labelProdMap.set(rawLabel, 0);
+    }
+    labelProdMap.set(
+      rawLabel,
+      (labelProdMap.get(rawLabel) ?? 0) + (producedByItemId.get(it.id) ?? 0),
+    );
+  }
+
+  if (labelOrder.length <= 1) {
+    return [
+      {
+        label: labelOrder[0] ?? getPartDisplayCategory(poolItems[0]),
+        count: excessCount,
+      },
+    ];
+  }
+
+  const n = labelOrder.length;
+  const base = Math.floor(excessCount / n);
+  const rem = excessCount % n;
+
+  const bonusLabels = new Set(
+    [...labelOrder]
+      .sort((a, b) => (labelProdMap.get(b) ?? 0) - (labelProdMap.get(a) ?? 0))
+      .slice(0, rem),
+  );
+
+  const result: Array<{ label: string; count: number }> = [];
+  for (const label of labelOrder) {
+    const cnt = base + (bonusLabels.has(label) ? 1 : 0);
+    if (cnt > 0) result.push({ label, count: cnt });
+  }
+  return result;
+}
+
 function classifyPart(item: DesignItem): "body" | "sleeve" {
   if (item.partLabel && item.partLabel.trim().length > 0) {
     const upper = item.partLabel.trim().toUpperCase();
@@ -349,6 +406,7 @@ function computeSteppedColorPlan(
 
     let colorFabricCm = 0;
     const producedByPool = new Map<string, number>();
+    const producedByItemColor = new Map<string, number>();
     for (let zi = 0; zi < zones.length; zi++) {
       const st = stacksByZone[zi];
       if (st <= 0) continue;
@@ -363,6 +421,15 @@ function computeSteppedColorPlan(
           pKey,
           (producedByPool.get(pKey) ?? 0) + sl * st * mult,
         );
+      }
+      const dZone = group[zi];
+      if (dZone) {
+        for (const [id, uq] of dZone.unitQtyById.entries()) {
+          producedByItemColor.set(
+            id,
+            (producedByItemColor.get(id) ?? 0) + uq * dZone.kOnTable * st * mult,
+          );
+        }
       }
     }
 
@@ -455,12 +522,19 @@ function computeSteppedColorPlan(
     let colorSisaBagian = 0;
 
     for (const [sz, list] of itemsBySize.entries()) {
-      const poolCounts = new Map<string, { count: number; rep: DesignItem }>();
+      const poolCounts = new Map<
+        string,
+        { count: number; items: DesignItem[] }
+      >();
       for (const it of list) {
         const pKey = getProductionPoolKey(it);
         const cur = poolCounts.get(pKey);
-        if (cur) cur.count += 1;
-        else poolCounts.set(pKey, { count: 1, rep: it });
+        if (cur) {
+          cur.count += 1;
+          cur.items.push(it);
+        } else {
+          poolCounts.set(pKey, { count: 1, items: [it] });
+        }
       }
       const pcsThisSize = Math.min(
         ...Array.from(poolCounts.entries()).map(([pKey, info]) =>
@@ -478,7 +552,7 @@ function computeSteppedColorPlan(
         cadanganPcsDetail.push(`${sz}: +${extraPcs} pcs`);
       }
 
-      const looseByCat = new Map<string, number>();
+      const looseByLabel = new Map<string, number>();
       for (const [pKey, info] of poolCounts.entries()) {
         const prod = producedByPool.get(pKey) ?? 0;
         const tgt = targetByPool.get(pKey) ?? 0;
@@ -486,12 +560,21 @@ function computeSteppedColorPlan(
         colorSisaBagian += extraTotal;
         const loose = Math.max(0, extraTotal - extraPcs * info.count);
         if (loose > 0) {
-          const catLabel = getPartDisplayCategory(info.rep);
-          looseByCat.set(catLabel, (looseByCat.get(catLabel) ?? 0) + loose);
+          const splits = splitPoolExcessByOriginalPart(
+            info.items,
+            loose,
+            producedByItemColor,
+          );
+          for (const sp of splits) {
+            looseByLabel.set(
+              sp.label,
+              (looseByLabel.get(sp.label) ?? 0) + sp.count,
+            );
+          }
         }
       }
-      for (const [catLabel, cnt] of looseByCat.entries()) {
-        sisaLepasDetail.push(`${sz} ${catLabel}: +${cnt} bagian`);
+      for (const [partName, cnt] of looseByLabel.entries()) {
+        sisaLepasDetail.push(`${sz} ${partName}: +${cnt} bagian`);
       }
     }
 
@@ -2110,9 +2193,15 @@ export async function planSteppedZonesTubular(
       if (extra > 0) {
         const rep = entry.items[0];
         const sz = getGroupLabel(rep);
-        const catLabel = getPartDisplayCategory(rep);
-        const key = `${sz} ${catLabel}`;
-        sisaByKey.set(key, (sisaByKey.get(key) ?? 0) + extra);
+        const splits = splitPoolExcessByOriginalPart(
+          entry.items,
+          extra,
+          producedByItem,
+        );
+        for (const sp of splits) {
+          const key = `${sz} ${sp.label}`;
+          sisaByKey.set(key, (sisaByKey.get(key) ?? 0) + sp.count);
+        }
       }
     }
 

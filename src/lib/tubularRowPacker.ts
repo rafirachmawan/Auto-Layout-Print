@@ -1782,8 +1782,10 @@ function stackRowsTrueShape(
       m.gy = bestGy;
       m.rot = bestRot;
       m.raster = bestRaster;
+      const rawXCm = sideM + bestGx / GRID_CELLS_PER_CM;
+      const maxXCm = Math.max(sideM, sideM + printableW - placedItems[idx].wCm);
       placedItems[idx].xCm = Number(
-        (sideM + bestGx / GRID_CELLS_PER_CM).toFixed(3),
+        Math.min(maxXCm, Math.max(sideM, rawXCm)).toFixed(3),
       );
       placedItems[idx].yCm = Number(
         (topM + bestGy / GRID_CELLS_PER_CM).toFixed(3),

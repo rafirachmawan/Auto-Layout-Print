@@ -1995,7 +1995,9 @@ export default function HomePage() {
     setExportError(null);
     setIsExportingPdf(true);
     try {
-      await exportPdf1To1(exportItems, config, displayResult);
+      await exportPdf1To1(exportItems, config, displayResult, {
+        drawPageBorder: markerMode,
+      });
     } catch (err) {
       setExportError(
         err instanceof Error ? err.message : "Gagal mengekspor PDF 1:1.",
@@ -2003,7 +2005,7 @@ export default function HomePage() {
     } finally {
       setIsExportingPdf(false);
     }
-  }, [exportItems, config, displayResult]);
+  }, [exportItems, config, displayResult, markerMode]);
 
   const handleExportCdr = useCallback(async () => {
     if (!namaLayout.trim()) {
@@ -2013,7 +2015,9 @@ export default function HomePage() {
     setExportError(null);
     setIsExportingCdr(true);
     try {
-      await exportCdrNativeCmyk(exportItems, config, displayResult, namaLayout);
+      await exportCdrNativeCmyk(exportItems, config, displayResult, namaLayout, {
+        drawPageBorder: markerMode,
+      });
     } catch (err) {
       setExportError(
         err instanceof Error ? err.message : "Gagal mengekspor CDR CMYK 1:1.",
@@ -2021,7 +2025,7 @@ export default function HomePage() {
     } finally {
       setIsExportingCdr(false);
     }
-  }, [exportItems, config, displayResult, namaLayout]);
+  }, [exportItems, config, displayResult, namaLayout, markerMode]);
 
   const handleExportJson = useCallback(() => {
     if (!namaLayout.trim()) {

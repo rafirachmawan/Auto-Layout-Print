@@ -361,7 +361,7 @@ function isLikelyPartLabel(text: string): boolean {
 }
 
 function normalizePartLabel(value: string): string {
-  return value.trim().toUpperCase().replace(/\s+/g, " ");
+  return value.trim().replace(/\s+/g, " ");
 }
 
 export async function resolveContainers(
@@ -496,7 +496,7 @@ export async function renderParts(
   const cachePath = path.join(workDir, "parts-cache.json");
   const cached = await readJson<PartsCacheFile>(cachePath);
   const cache: Record<string, { outPng: string; widthCm: number; heightCm: number }> =
-    cached && cached.version === 3 && cached.parts ? { ...cached.parts } : {};
+    cached && cached.version === 4 && cached.parts ? { ...cached.parts } : {};
 
   const wanted: Array<{
     size: string;
@@ -555,7 +555,7 @@ export async function renderParts(
         heightCm: item.HeightCm,
       };
     }
-    await writeJson(cachePath, { version: 3, parts: cache } satisfies PartsCacheFile);
+    await writeJson(cachePath, { version: 4, parts: cache } satisfies PartsCacheFile);
   }
 
   const result: RenderedPart[] = [];

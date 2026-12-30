@@ -190,7 +190,7 @@ function isLikelyPartLabel(text: string): boolean {
 }
 
 function normalizePartLabel(value: string): string {
-  return value.trim().toUpperCase().replace(/\s+/g, ' ');
+  return value.trim().replace(/\s+/g, ' ');
 }
 
 /**

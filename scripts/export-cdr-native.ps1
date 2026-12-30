@@ -190,6 +190,7 @@ public static class CorelNativeCdrExporter {
         double totalLengthCm,
         bool showCutMarks,
         bool mirrorExport,
+        bool drawPageBorder,
         CdrPlacementItem[] placements,
         string outputPath,
         bool wasRunning
@@ -636,6 +637,14 @@ public static class CorelNativeCdrExporter {
                         }
                     }
 
+                    double placedW = placedShape.SizeWidth;
+                    if (placedW <= rollWidthCm + 0.001) {
+                        if (leftCm < pageLeft) leftCm = pageLeft;
+                        if (leftCm + placedW > pageLeft + rollWidthCm) {
+                            leftCm = pageLeft + rollWidthCm - placedW;
+                        }
+                    }
+
                     placedShape.SetPosition(leftCm, topCm);
                     placedCount++;
 
@@ -644,6 +653,37 @@ public static class CorelNativeCdrExporter {
                         rect.Fill.ApplyNoFill();
                         rect.Outline.SetProperties(0.02, null, null, null, null, cdrTriState.cdrFalse, cdrTriState.cdrFalse, cdrOutlineLineCaps.cdrOutlineButtLineCaps, cdrOutlineLineJoin.cdrOutlineMiterLineJoin, 0, 0, 0, 0, 0);
                     }
+                }
+
+                if (drawPageBorder && rollWidthCm > 0.1 && totalLengthCm > 0.1) {
+                    try {
+                        double borderCm = 0.035;
+                        Shape borderRect = outDoc.ActiveLayer.CreateRectangle(
+                            pageLeft,
+                            pageTop,
+                            pageLeft + rollWidthCm,
+                            pageTop - totalLengthCm
+                        );
+                        borderRect.Fill.ApplyNoFill();
+                        Color blackColor = app.CreateCMYKColor(0, 0, 0, 100);
+                        borderRect.Outline.SetProperties(
+                            borderCm,
+                            null,
+                            blackColor,
+                            null,
+                            null,
+                            cdrTriState.cdrFalse,
+                            cdrTriState.cdrFalse,
+                            cdrOutlineLineCaps.cdrOutlineButtLineCaps,
+                            cdrOutlineLineJoin.cdrOutlineMiterLineJoin,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0
+                        );
+                        borderRect.Name = "GarisTepiMarker";
+                    } catch { }
                 }
 
                 // Delete off-page master & rotated-master clones used for fast duplication
@@ -772,7 +812,7 @@ function Find-ExportSubShapeIdispatch($parent, [int]$staticId, [int]$depth) {
     return $null
 }
 
-function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [double]$totalLengthCm, [bool]$showCutMarks, [bool]$mirrorExport, $placements, [string]$outputPath, [bool]$wasRunning) {
+function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [double]$totalLengthCm, [bool]$showCutMarks, [bool]$mirrorExport, [bool]$drawPageBorder, $placements, [string]$outputPath, [bool]$wasRunning) {
     $app = $null; $outDoc = $null; $srcDocs = @{}
     $placedCount = 0
     try {
@@ -987,6 +1027,13 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
                     if ($ah -gt ($item.HCm + 0.2)) { $topCm += ($ah - $item.HCm) * 0.5 }
                 }
             }
+            $placedW = [double]$placedShape.SizeWidth
+            if ($placedW -le ($rollWidthCm + 0.001)) {
+                if ($leftCm -lt $pageLeft) { $leftCm = $pageLeft }
+                if (($leftCm + $placedW) -gt ($pageLeft + $rollWidthCm)) {
+                    $leftCm = $pageLeft + $rollWidthCm - $placedW
+                }
+            }
             $placedShape.SetPosition($leftCm, $topCm)
             $placedCount++
 
@@ -994,6 +1041,18 @@ function Invoke-ExportCdrIdispatch([string]$progId, [double]$rollWidthCm, [doubl
                 $rect = $outDoc.ActiveLayer.CreateRectangle($boxLeftCm, $boxTopCm, $boxLeftCm + $item.WCm, $boxTopCm - $item.HCm)
                 $rect.Fill.ApplyNoFill()
             }
+        }
+
+        if ($drawPageBorder -and $rollWidthCm -gt 0.1 -and $totalLengthCm -gt 0.1) {
+            try {
+                $borderCm = 0.035
+                $borderRect = $outDoc.ActiveLayer.CreateRectangle($pageLeft, $pageTop, $pageLeft + $rollWidthCm, $pageTop - $totalLengthCm)
+                $borderRect.Fill.ApplyNoFill()
+                $blackColor = $app.CreateCMYKColor(0, 0, 0, 100)
+                $borderRect.Outline.Width = $borderCm
+                $borderRect.Outline.Color = $blackColor
+                $borderRect.Name = "GarisTepiMarker"
+            } catch { }
         }
 
         foreach ($kv in $masterShapes.GetEnumerator()) { try { $kv.Value.Delete() } catch { } }
@@ -1092,6 +1151,7 @@ try {
             [double]$manifest.totalLengthCm,
             [bool]$manifest.showCutMarks,
             [bool]$manifest.mirrorExport,
+            [bool]$manifest.drawPageBorder,
             $placementObjs.ToArray(),
             $OutputPath,
             $wasRunning
@@ -1099,7 +1159,7 @@ try {
     } catch {
         $exMsg = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
         if ($exMsg -match 'E_NOINTERFACE|TYPE_E_CANTLOADLIBRARY|Unable to cast COM object|E_UNEXPECTED|Unexpected error') {
-            $count = Invoke-ExportCdrIdispatch $selected.ProgId ([double]$manifest.rollWidthCm) ([double]$manifest.totalLengthCm) ([bool]$manifest.showCutMarks) ([bool]$manifest.mirrorExport) $placementObjs $OutputPath $wasRunning
+            $count = Invoke-ExportCdrIdispatch $selected.ProgId ([double]$manifest.rollWidthCm) ([double]$manifest.totalLengthCm) ([bool]$manifest.showCutMarks) ([bool]$manifest.mirrorExport) ([bool]$manifest.drawPageBorder) $placementObjs $OutputPath $wasRunning
         } else {
             throw
         }

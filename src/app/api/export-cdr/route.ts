@@ -240,6 +240,7 @@ interface ClientManifest {
   totalLengthCm: number;
   showCutMarks: boolean;
   mirrorExport: boolean;
+  drawPageBorder?: boolean;
   fileName: string;
   placements: ClientPlacement[];
 }
@@ -332,6 +333,7 @@ export async function POST(request: NextRequest) {
       totalLengthCm: clientManifest.totalLengthCm,
       showCutMarks: clientManifest.showCutMarks,
       mirrorExport: clientManifest.mirrorExport,
+      drawPageBorder: Boolean(clientManifest.drawPageBorder),
       placements: resolvedPlacements,
     };
 

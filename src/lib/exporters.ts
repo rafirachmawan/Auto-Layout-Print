@@ -45,7 +45,8 @@ function triggerDirectDownload(url: string, filename: string) {
 export async function exportPdf1To1(
   items: DesignItem[],
   config: GangSheetConfig,
-  result: PackingResult
+  result: PackingResult,
+  options?: { drawPageBorder?: boolean }
 ): Promise<void> {
   if (result.placedItems.length === 0 || result.totalLengthCm <= 0) {
     throw new Error('Tidak ada desain yang tersusun untuk diekspor.');
@@ -140,9 +141,13 @@ export async function exportPdf1To1(
       const item = itemMap.get(placed.itemId);
       if (!item) continue;
 
-      const xPt = placed.xCm * CM_TO_PT;
       const wPt = placed.wCm * CM_TO_PT;
       const hPt = placed.hCm * CM_TO_PT;
+      const rawXPt = placed.xCm * CM_TO_PT;
+      const xPt =
+        wPt <= pageWidthPt + 0.01
+          ? Math.max(0, Math.min(pageWidthPt - wPt, rawXPt))
+          : rawXPt;
       const topPt = pageHeightPt - placed.yCm * CM_TO_PT;
       const bottomPt = topPt - hPt;
       const rot = placed.rotationDeg ?? (placed.rotated ? 90 : 0);
@@ -279,6 +284,19 @@ export async function exportPdf1To1(
 
     if (config.mirrorExport) {
       page.pushOperators(popGraphicsState());
+    }
+
+    if (options?.drawPageBorder && pageWidthPt > 1 && pageHeightPt > 1) {
+      const borderPt = 1;
+      const insetPt = borderPt / 2;
+      page.drawRectangle({
+        x: insetPt,
+        y: insetPt,
+        width: pageWidthPt - borderPt,
+        height: pageHeightPt - borderPt,
+        borderColor: rgb(0, 0, 0),
+        borderWidth: borderPt,
+      });
     }
 
     const pdfBytes = await sheetDoc.save({ useObjectStreams: false });
@@ -592,7 +610,8 @@ export async function exportCdrNativeCmyk(
   items: DesignItem[],
   config: GangSheetConfig,
   result: PackingResult,
-  customLayoutName?: string
+  customLayoutName?: string,
+  options?: { drawPageBorder?: boolean }
 ): Promise<void> {
   if (result.placedItems.length === 0 || result.totalLengthCm <= 0) {
     throw new Error('Tidak ada desain yang tersusun untuk diekspor.');
@@ -702,6 +721,7 @@ export async function exportCdrNativeCmyk(
         totalLengthCm: sheet.lengthCm,
         showCutMarks: config.showCutMarks,
         mirrorExport: config.mirrorExport,
+        drawPageBorder: Boolean(options?.drawPageBorder),
         fileName,
         placements,
       })
