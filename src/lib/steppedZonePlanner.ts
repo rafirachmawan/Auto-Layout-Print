@@ -2290,7 +2290,17 @@ export async function planSteppedZonesTubular(
           }
         }
 
-        const nextSteps: string[] = [];
+        const totalStacksByColor = new Map<string, number>();
+        for (const c of colorPlan.byColor) {
+          totalStacksByColor.set(c.warna, c.totalGelaran);
+        }
+
+        const collectedSteps: Array<{
+          yA: number;
+          cutLen: number;
+          warna: string;
+          text: string;
+        }> = [];
         for (const warna of colorNamesOrdered) {
           const stByZ = zones.map(
             (z) =>
@@ -2367,13 +2377,27 @@ export async function planSteppedZonesTubular(
               const cutLen = yB - yA;
               const zLabel =
                 s.a === s.b ? `Zona ${s.a + 1}` : `Zona ${s.a + 1}–${s.b + 1}`;
-              nextSteps.push(
-                `[${warna}] ${posLabel}${action} × ${cutLen.toFixed(1)} cm (${yA.toFixed(1)}–${yB.toFixed(1)} cm · ${zLabel})`,
-              );
+              collectedSteps.push({
+                yA,
+                cutLen,
+                warna,
+                text: `[${warna}] ${posLabel}${action} × ${cutLen.toFixed(1)} cm (${yA.toFixed(1)}–${yB.toFixed(1)} cm · ${zLabel})`,
+              });
             });
           }
         }
-        spreadingSteps = nextSteps;
+        // Urutkan berdasarkan posisi start (yA ASC), lalu panjang kain tujuan (cutLen DESC: terpanjang -> terpendek),
+        // dan saat panjang sama, dahulukan warna dengan total gelaran lebih kecil (mis. KP 6+1 sebelum KB 9+1 -> 3, 1, 4, 2).
+        collectedSteps.sort((a, b) =>
+          Math.abs(a.yA - b.yA) > 0.05
+            ? a.yA - b.yA
+            : Math.abs(b.cutLen - a.cutLen) > 0.05
+              ? b.cutLen - a.cutLen
+              : (totalStacksByColor.get(a.warna) ?? 0) -
+                  (totalStacksByColor.get(b.warna) ?? 0) ||
+                a.warna.localeCompare(b.warna),
+        );
+        spreadingSteps = collectedSteps.map((s) => s.text);
 
         // Recalculate total fabric from active zones only
         finalBatchFabricCm = Number(

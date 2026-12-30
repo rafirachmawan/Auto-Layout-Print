@@ -1,0 +1,34 @@
+{
+  "idPermintaanPola": "e4d7554f-d760-4fa0-9d74-6ef0afb8b017",
+  "lebar": 114,
+  "marginX": 0,
+  "marginY": 0,
+  "gapCm": 0,
+  "pola": [
+    {
+      "idDesignPola": "5be2d83d-9f1e-4c22-b653-1fcedf25b4f8",
+      "kodePola": "POLA-KAOS",
+      "linkDesign": "https://s3.alamjaya.tech/design-cdr/a7ce20b1-0c0e-4985-8f09-5a42724f9240-POLA_KAOS_JADI_FIX_1.cdr",
+      "ukuran": ["XL"],
+      "qtyBySize": { "XL": 180 },
+      "permintaan": [
+        {
+          "idPermintaan": "0f248fa0-b376-42ca-a37f-c7167cb1d98c",
+          "kodeProduk": "KP",
+          "kategoriSlug": "kaos",
+          "warna": "PUTIH",
+          "ukuran": "XL",
+          "jumlah": 100
+        },
+        {
+          "idPermintaan": "d2c75cbe-ecc0-4780-8669-b9a2b200a9d9",
+          "kodeProduk": "KB",
+          "kategoriSlug": "kaos",
+          "warna": "BIRU",
+          "ukuran": "XL",
+          "jumlah": 80
+        }
+      ]
+    }
+  ]
+}

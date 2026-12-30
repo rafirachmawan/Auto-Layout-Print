@@ -39,6 +39,8 @@ export interface JobSuccess {
   targetStok?: TargetStokEntry[];
   /** Saran penambahan ukuran otomatis jika efisiensi < 100% */
   efficiencySuggestion?: EfficiencySuggestion;
+  /** Panduan urutan gelar (duplikat dari layout.spreadingSteps di level atas) */
+  spreadingSteps?: string[];
   /** Koordinat penempatan untuk disimpan di BE AJT agar PC .print 100% identik */
   layout: SavedLayout;
 }
@@ -337,6 +339,9 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
     ...(outcome.targetStok ? { targetStok: outcome.targetStok } : {}),
     ...(outcome.efficiencySuggestion
       ? { efficiencySuggestion: outcome.efficiencySuggestion }
+      : {}),
+    ...(outcome.layout.spreadingSteps
+      ? { spreadingSteps: outcome.layout.spreadingSteps }
       : {}),
     layout: {
       ...outcome.layout,

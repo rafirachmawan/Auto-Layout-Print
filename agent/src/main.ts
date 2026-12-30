@@ -107,6 +107,9 @@ function startSocket(): Socket | null {
           ...(result.efficiencySuggestion
             ? { efficiencySuggestion: result.efficiencySuggestion }
             : {}),
+          ...(result.spreadingSteps
+            ? { spreadingSteps: result.spreadingSteps }
+            : {}),
           layout: result.layout,
         });
       } catch (err) {

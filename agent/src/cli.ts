@@ -37,6 +37,9 @@ async function main(): Promise<void> {
     if (result.efficiencySuggestion) {
       bePayload.efficiencySuggestion = result.efficiencySuggestion;
     }
+    if (result.spreadingSteps) {
+      bePayload.spreadingSteps = result.spreadingSteps;
+    }
     bePayload.layout = result.layout;
 
     log.info("Payload ke BE AJT (job:status)", bePayload);
