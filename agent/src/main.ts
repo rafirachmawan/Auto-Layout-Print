@@ -101,28 +101,15 @@ function startSocket(): Socket | null {
         emitStatus({
           idPermintaanPola: result.idPermintaanPola,
           panjang: result.totalLengthCm,
-          ...(result.totalLengthPelengkapCm !== undefined
-            ? { panjangPelengkap: result.totalLengthPelengkapCm }
-            : {}),
-          ...(result.totalGelaran ? { totalGelaran: result.totalGelaran } : {}),
-          ...(result.totalGelaranPelengkap
-            ? { totalGelaranPelengkap: result.totalGelaranPelengkap }
-            : {}),
-          ...(result.cadanganStok ? { cadanganStok: result.cadanganStok } : {}),
-          ...(result.targetStok ? { targetStok: result.targetStok } : {}),
+          panjangPelengkap: result.panjangPelengkap,
+          totalGelaran: result.totalGelaran,
+          targetStok: result.targetStok,
+          stokTambahan: result.stokTambahan,
           ...(result.efficiencySuggestion
             ? { efficiencySuggestion: result.efficiencySuggestion }
             : {}),
-          ...(result.spreadingSteps
-            ? { spreadingSteps: result.spreadingSteps }
-            : {}),
-          ...(result.spreadingStepsPelengkap
-            ? { spreadingStepsPelengkap: result.spreadingStepsPelengkap }
-            : {}),
+          spreadingSteps: result.spreadingSteps,
           layout: result.layout,
-          ...(result.layoutPelengkap
-            ? { layoutPelengkap: result.layoutPelengkap }
-            : {}),
         });
       } catch (err) {
         const error = toAgentError(err);

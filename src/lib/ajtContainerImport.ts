@@ -51,6 +51,159 @@ export interface AjtPolaEntry {
   kodeDesign?: string;
 }
 
+export interface AjtSavedPartEntry {
+  linkDesign: string;
+  kodeDesign?: string;
+  partId: number;
+  fileName: string;
+  partLabel?: string;
+  removeSubStaticId?: number;
+}
+
+interface CachedPartMeta {
+  WidthCm: number;
+  HeightCm: number;
+  ExportDpi: number;
+}
+
+/**
+ * Mencari descendant bitmap berbentuk QR di dalam sub-tree sebuah part (dipakai
+ * sebagai fallback jika JSON lama belum menyertakan `removeSubStaticId`).
+ */
+function findQrChildUnderPart(
+  partId: number,
+  childrenIndex: Map<number, TreeNode[]>
+): number | undefined {
+  const queue: TreeNode[] = [...(childrenIndex.get(partId) ?? [])];
+  let guard = 0;
+  while (queue.length > 0 && guard < 200) {
+    guard++;
+    const cur = queue.shift()!;
+    if (isQrLikeBitmap(cur)) return cur.StaticId;
+    const kids = childrenIndex.get(cur.StaticId);
+    if (kids && kids.length > 0) queue.push(...kids);
+  }
+  return undefined;
+}
+
+/**
+ * Render daftar partId dengan cache disk per `(token, pageIndex, partId, qrId)`.
+ * Part yang sudah pernah dirender langsung dibaca dari disk (< 10 ms, tanpa buka CorelDRAW).
+ */
+async function renderPartsWithCache(params: {
+  token: string;
+  cdrPath: string;
+  cdrCacheDir: string;
+  workDir: string;
+  wanted: Array<{
+    pageIndex: number;
+    partId: number;
+    partQrId?: number;
+  }>;
+}): Promise<Map<string, { buf: Buffer; meta: CachedPartMeta }>> {
+  const { token, cdrPath, cdrCacheDir, workDir, wanted } = params;
+  const partCacheDir = path.join(cdrCacheDir, 'parts', token);
+  await fs.mkdir(partCacheDir, { recursive: true });
+
+  const result = new Map<string, { buf: Buffer; meta: CachedPartMeta }>();
+  const missing: Array<{
+    cacheKey: string;
+    pageIndex: number;
+    partId: number;
+    partQrId: number;
+    outPng: string;
+    cachePngPath: string;
+    cacheMetaPath: string;
+  }> = [];
+
+  for (const w of wanted) {
+    const qrId = w.partQrId ?? 0;
+    const cacheKey = `${w.pageIndex}_${w.partId}_${qrId}`;
+    if (result.has(cacheKey)) continue;
+    const cachePngPath = path.join(partCacheDir, `p${cacheKey}.png`);
+    const cacheMetaPath = path.join(partCacheDir, `p${cacheKey}.json`);
+
+    if (existsSync(cachePngPath) && existsSync(cacheMetaPath)) {
+      const meta = await readJson<CachedPartMeta>(cacheMetaPath);
+      if (meta && meta.WidthCm > 0 && meta.HeightCm > 0) {
+        const buf = await fs.readFile(cachePngPath);
+        if (buf.length > 0) {
+          result.set(cacheKey, { buf, meta });
+          continue;
+        }
+      }
+    }
+
+    if (!missing.some((m) => m.cacheKey === cacheKey)) {
+      missing.push({
+        cacheKey,
+        pageIndex: w.pageIndex,
+        partId: w.partId,
+        partQrId: qrId,
+        outPng: `part_${w.pageIndex}_${w.partId}.png`,
+        cachePngPath,
+        cacheMetaPath,
+      });
+    }
+  }
+
+  if (missing.length > 0) {
+    const partsDir = path.join(workDir, 'parts');
+    await fs.mkdir(partsDir, { recursive: true });
+
+    const targets = missing.map((m) => ({
+      pageIndex: m.pageIndex,
+      topStaticId: m.partId,
+      qrStaticId: m.partQrId,
+      outPng: m.outPng,
+    }));
+    const targetsPath = path.join(workDir, 'part-targets.json');
+    await writeJson(targetsPath, targets);
+
+    const renderRes = await runQrScript([
+      '-Mode',
+      'render',
+      '-InputPath',
+      cdrPath,
+      '-OutDir',
+      partsDir,
+      '-TargetsPath',
+      targetsPath,
+    ]);
+
+    const rendered = Array.isArray(renderRes.rendered)
+      ? (renderRes.rendered as RenderedTarget[])
+      : [];
+    const renderedByFile = new Map(rendered.map((r) => [r.OutPng, r]));
+
+    for (const m of missing) {
+      const info = renderedByFile.get(m.outPng);
+      if (!info) continue;
+      const pngPath = path.join(partsDir, m.outPng);
+      if (!existsSync(pngPath)) continue;
+      const buf = await fs.readFile(pngPath);
+      if (buf.length === 0) continue;
+
+      const meta: CachedPartMeta = {
+        WidthCm: info.WidthCm,
+        HeightCm: info.HeightCm,
+        ExportDpi: info.ExportDpi,
+      };
+      result.set(m.cacheKey, { buf, meta });
+
+      // Simpan ke disk cache agar import berikutnya instan
+      try {
+        await fs.writeFile(m.cachePngPath, buf);
+        await writeJson(m.cacheMetaPath, meta);
+      } catch {
+        // cache bersifat opsional
+      }
+    }
+  }
+
+  return result;
+}
+
 const SHAPE_GROUP = 7;
 const SHAPE_BITMAP = 5;
 
@@ -451,50 +604,23 @@ export async function importAjtPola(params: {
       }
     }
 
-    const partsDir = path.join(workDir, 'parts');
-    await fs.mkdir(partsDir, { recursive: true });
-
-    const targets = wanted.map((w) => ({
-      pageIndex: w.pageIndex,
-      topStaticId: w.partId,
-      qrStaticId: w.partQrId ?? 0,
-      outPng: `part_${w.pageIndex}_${w.partId}.png`,
-    }));
-    const targetsPath = path.join(workDir, 'part-targets.json');
-    await writeJson(targetsPath, targets);
-
-    const renderRes = await runQrScript([
-      '-Mode',
-      'render',
-      '-InputPath',
+    const renderedMap = await renderPartsWithCache({
+      token,
       cdrPath,
-      '-OutDir',
-      partsDir,
-      '-TargetsPath',
-      targetsPath,
-    ]);
-
-    const rendered = Array.isArray(renderRes.rendered)
-      ? (renderRes.rendered as RenderedTarget[])
-      : [];
-    const renderedByFile = new Map(rendered.map((r) => [r.OutPng, r]));
+      cdrCacheDir,
+      workDir,
+      wanted,
+    });
 
     const counterBySize = new Map<string, number>();
 
     for (const w of wanted) {
-      const outPng = `part_${w.pageIndex}_${w.partId}.png`;
-      const info = renderedByFile.get(outPng);
-      if (!info) {
+      const cacheKey = `${w.pageIndex}_${w.partId}_${w.partQrId ?? 0}`;
+      const entry = renderedMap.get(cacheKey);
+      if (!entry) {
         unmatched.push(`${w.size} (bagian ${w.partId})`);
         continue;
       }
-
-      const pngPath = path.join(partsDir, outPng);
-      if (!existsSync(pngPath)) {
-        unmatched.push(`${w.size} (bagian ${w.partId})`);
-        continue;
-      }
-      const buf = await fs.readFile(pngPath);
 
       const next = (counterBySize.get(w.size) ?? 0) + 1;
       counterBySize.set(w.size, next);
@@ -507,10 +633,122 @@ export async function importAjtPola(params: {
         linkDesign: link,
         qty: 1,
         fileName: `${label}.png`,
-        pngBase64: `data:image/png;base64,${buf.toString('base64')}`,
-        widthCm: info.WidthCm,
-        heightCm: info.HeightCm,
-        dpi: info.ExportDpi,
+        pngBase64: `data:image/png;base64,${entry.buf.toString('base64')}`,
+        widthCm: entry.meta.WidthCm,
+        heightCm: entry.meta.HeightCm,
+        dpi: entry.meta.ExportDpi,
+        cdrSource: {
+          token,
+          pageIndex: w.pageIndex,
+          shapeStaticId: w.partId,
+          ...(w.partQrId ? { removeSubStaticId: w.partQrId } : {}),
+        },
+      });
+    }
+  }
+
+  return { items, unmatched };
+}
+
+/**
+ * Jalur cepat khusus JSON hasil `.agent` yang sudah memiliki `partId` pada tiap
+ * `placedItems`: melewati scan QR seluruh ukuran di CorelDRAW, langsung render
+ * (atau baca dari disk cache) hanya partId yang dipakai.
+ */
+export async function importAjtSavedParts(params: {
+  entries: AjtSavedPartEntry[];
+  cdrCacheDir: string;
+  tempDir: string;
+}): Promise<{ items: AjtImportedItem[]; unmatched: string[] }> {
+  const { entries, cdrCacheDir, tempDir } = params;
+  await fs.mkdir(cdrCacheDir, { recursive: true });
+
+  const byLink = new Map<string, AjtSavedPartEntry[]>();
+  const seenKey = new Set<string>();
+  for (const e of entries) {
+    const link = e.linkDesign.trim();
+    if (!link || !Number.isFinite(e.partId) || e.partId <= 0) continue;
+    const dedup = `${link}|${e.partId}`;
+    if (seenKey.has(dedup)) continue;
+    seenKey.add(dedup);
+    const list = byLink.get(link) ?? [];
+    list.push(e);
+    byLink.set(link, list);
+  }
+
+  const items: AjtImportedItem[] = [];
+  const unmatched: string[] = [];
+  let linkIdx = 0;
+
+  for (const [link, partList] of byLink.entries()) {
+    linkIdx++;
+    if (linkIdx > 1) {
+      await new Promise((r) => setTimeout(r, 400));
+    }
+
+    const { token, cdrPath } = await ensureCdr(link, cdrCacheDir);
+    const workDir = path.join(tempDir, `saved_${linkIdx}`);
+    await fs.mkdir(workDir, { recursive: true });
+
+    const treeCachePath = path.join(cdrCacheDir, `${token}.tree.json`);
+    const needsTree =
+      partList.some((p) => p.removeSubStaticId === undefined) ||
+      existsSync(treeCachePath);
+    let nodeById: Map<number, TreeNode> | null = null;
+    let childrenIndex: Map<number, TreeNode[]> | null = null;
+
+    if (needsTree) {
+      const nodes = await readTree(cdrPath, workDir, treeCachePath);
+      nodeById = new Map(nodes.map((n) => [n.StaticId, n]));
+      childrenIndex = buildChildrenIndex(nodes);
+    }
+
+    const wanted = partList.map((p) => {
+      const pageIndex = nodeById?.get(p.partId)?.PageIndex ?? 1;
+      const partQrId =
+        p.removeSubStaticId !== undefined
+          ? p.removeSubStaticId
+          : childrenIndex
+            ? findQrChildUnderPart(p.partId, childrenIndex)
+            : undefined;
+      return {
+        entry: p,
+        pageIndex,
+        partId: p.partId,
+        ...(partQrId && partQrId > 0 ? { partQrId } : {}),
+      };
+    });
+
+    const renderedMap = await renderPartsWithCache({
+      token,
+      cdrPath,
+      cdrCacheDir,
+      workDir,
+      wanted,
+    });
+
+    for (const w of wanted) {
+      const cacheKey = `${w.pageIndex}_${w.partId}_${w.partQrId ?? 0}`;
+      const rendered = renderedMap.get(cacheKey);
+      if (!rendered) {
+        unmatched.push(`${w.entry.fileName} (partId ${w.partId})`);
+        continue;
+      }
+
+      const fileName = w.entry.fileName.trim() || `part_${w.partId}.png`;
+      const kodeBagian = fileName.replace(/\.png$/i, '');
+
+      items.push({
+        kodeDesign: w.entry.kodeDesign ?? '',
+        kodeBagian,
+        ...(w.entry.partLabel ? { partLabel: w.entry.partLabel } : {}),
+        linkDesign: link,
+        qty: 1,
+        fileName,
+        pngBase64: `data:image/png;base64,${rendered.buf.toString('base64')}`,
+        widthCm: rendered.meta.WidthCm,
+        heightCm: rendered.meta.HeightCm,
+        dpi: rendered.meta.ExportDpi,
         cdrSource: {
           token,
           pageIndex: w.pageIndex,

@@ -1,0 +1,65 @@
+{
+  "idPermintaanPola": "31122026-hod-4000-8000-000000000003",
+  "lebar": 160,
+  "marginX": 0,
+  "marginY": 0,
+  "gapCm": 0,
+  "isTurbular": false,
+  "pola": [
+    {
+      "idDesignPola": "f1a2b3c4-5d6e-47f8-9a0b-1c2d3e4f5a6b",
+      "kodePola": "POLA-HOODIE",
+      "linkDesign": "https://s3.alamjaya.tech/design-cdr/17aab421-3deb-4247-ab83-069314af777b-POLA_HODIE_BIAASA_FIX.cdr",
+      "permintaan": [
+        {
+          "idPermintaan": "31122026-3001-4000-8000-000000000001",
+          "kodeProduk": "HDH",
+          "kategoriSlug": "hoodie",
+          "warna": "HITAM",
+          "ukuran": "M",
+          "jumlah": 20
+        },
+        {
+          "idPermintaan": "31122026-3002-4000-8000-000000000002",
+          "kodeProduk": "HDH",
+          "kategoriSlug": "hoodie",
+          "warna": "HITAM",
+          "ukuran": "L",
+          "jumlah": 40
+        },
+        {
+          "idPermintaan": "31122026-3003-4000-8000-000000000003",
+          "kodeProduk": "HDN",
+          "kategoriSlug": "hoodie",
+          "warna": "NAVY",
+          "ukuran": "L",
+          "jumlah": 20
+        },
+        {
+          "idPermintaan": "31122026-3004-4000-8000-000000000004",
+          "kodeProduk": "HDN",
+          "kategoriSlug": "hoodie",
+          "warna": "NAVY",
+          "ukuran": "XL",
+          "jumlah": 40
+        },
+        {
+          "idPermintaan": "31122026-3005-4000-8000-000000000005",
+          "kodeProduk": "HDA",
+          "kategoriSlug": "hoodie",
+          "warna": "ABU",
+          "ukuran": "M",
+          "jumlah": 20
+        },
+        {
+          "idPermintaan": "31122026-3006-4000-8000-000000000006",
+          "kodeProduk": "HDA",
+          "kategoriSlug": "hoodie",
+          "warna": "ABU",
+          "ukuran": "XL",
+          "jumlah": 20
+        }
+      ]
+    }
+  ]
+}

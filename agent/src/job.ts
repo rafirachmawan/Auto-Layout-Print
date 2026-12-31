@@ -10,47 +10,42 @@ import type { EfficiencySuggestion } from "../../src/types/gangsheet";
 import type {
   AjtJobRequest,
   AjtPolaEntry,
-  CadanganStokEntry,
+  LayoutPairPayload,
   NormalizedJob,
   NormalizedPermintaanItem,
   NormalizedPolaEntry,
   PackItem,
   SavedDesignRef,
-  SavedLayout,
+  SpreadingStepsPayload,
+  StokTambahanEntry,
   TargetStokEntry,
-  TotalGelaranByColor,
+  TotalGelaranPayload,
 } from "./types";
 
 export interface JobSuccess {
   ok: true;
   idPermintaanPola: string;
-  /** Angka untuk perencanaan kain: dibulatkan ke atas (+ LENGTH_SAFETY_CM) */
+  /** Angka untuk perencanaan kain Kanvas Utama: dibulatkan ke atas (+ LENGTH_SAFETY_CM) */
   totalLengthCm: number;
-  /** Nilai presisi hasil layout, tanpa pembulatan */
+  /** Nilai presisi hasil layout Kanvas Utama, tanpa pembulatan */
   totalLengthExactCm: number;
+  /** Panjang Kanvas Pelengkap Sisa (cm), 0 jika tidak ada pelengkap */
+  panjangPelengkap: number;
   rollWidthCm: number;
   totalPieces: number;
   computeTimeMs: number;
-  /** Rincian tumpukan per warna (khusus Mode Pola Potong dengan field warna) */
-  totalGelaran?: TotalGelaranByColor[];
-  /** Kelebihan stok yang ikut terpotong per pola/warna */
-  cadanganStok?: CadanganStokEntry[];
-  /** Target permintaan asli dari payload BE AJT */
-  targetStok?: TargetStokEntry[];
+  /** Rincian tumpukan per warna & roll (kainKe) untuk Utama dan Pelengkap */
+  totalGelaran: TotalGelaranPayload;
+  /** Target permintaan asli dari payload BE AJT (dengan kainKe & jumlahTambahan) */
+  targetStok: TargetStokEntry[];
+  /** Kelebihan stok pcs utuh di luar permintaan awal (dengan kainKe) */
+  stokTambahan: StokTambahanEntry[];
   /** Saran penambahan ukuran otomatis jika efisiensi < 100% */
   efficiencySuggestion?: EfficiencySuggestion;
-  /** Panduan urutan gelar (duplikat dari layout.spreadingSteps di level atas) */
-  spreadingSteps?: string[];
-  /** Panjang Kanvas Pelengkap Sisa (cm), hanya muncul jika Kanvas Utama ada sisa bagian lepas */
-  totalLengthPelengkapCm?: number;
-  /** Rincian tumpukan per warna khusus Kanvas Pelengkap Sisa */
-  totalGelaranPelengkap?: TotalGelaranByColor[];
-  /** Panduan urutan gelar khusus Kanvas Pelengkap Sisa */
-  spreadingStepsPelengkap?: string[];
-  /** Koordinat penempatan Kanvas Utama untuk disimpan di BE AJT agar PC .print 100% identik */
-  layout: SavedLayout;
-  /** Koordinat penempatan Kanvas Pelengkap Sisa (terpisah dari Kanvas Utama) */
-  layoutPelengkap?: SavedLayout;
+  /** Panduan urutan gelar untuk Utama dan Pelengkap */
+  spreadingSteps: SpreadingStepsPayload;
+  /** Koordinat penempatan Kanvas Utama & Pelengkap Sisa */
+  layout: LayoutPairPayload;
 }
 
 function normalizeSize(value: string): string {
@@ -337,48 +332,46 @@ export async function runJob(raw: AjtJobRequest): Promise<JobSuccess> {
       ? Number(
           (outcome.totalLengthPelengkapCm + config.lengthSafetyCm).toFixed(1),
         )
-      : undefined;
+      : 0;
 
   const result: JobSuccess = {
     ok: true,
     idPermintaanPola: job.idPermintaanPola,
     totalLengthCm: plannedLengthCm,
     totalLengthExactCm: exactLengthCm,
+    panjangPelengkap: plannedPelengkapCm,
     rollWidthCm: job.lebar,
     totalPieces: outcome.totalItemsPlaced,
     computeTimeMs: Math.round(performance.now() - started),
-    ...(plannedPelengkapCm !== undefined
-      ? { totalLengthPelengkapCm: plannedPelengkapCm }
-      : {}),
-    ...(outcome.totalGelaranByColor
-      ? { totalGelaran: outcome.totalGelaranByColor }
-      : {}),
-    ...(outcome.totalGelaranPelengkapByColor
-      ? { totalGelaranPelengkap: outcome.totalGelaranPelengkapByColor }
-      : {}),
-    ...(outcome.cadanganStok ? { cadanganStok: outcome.cadanganStok } : {}),
-    ...(outcome.targetStok ? { targetStok: outcome.targetStok } : {}),
+    totalGelaran: {
+      totalGelaranUtama: outcome.totalGelaranByColor ?? [],
+      totalGelaranPelengkap: outcome.totalGelaranPelengkapByColor ?? [],
+    },
+    targetStok: outcome.targetStok ?? [],
+    stokTambahan: outcome.stokTambahan ?? [],
     ...(outcome.efficiencySuggestion
       ? { efficiencySuggestion: outcome.efficiencySuggestion }
       : {}),
-    ...(outcome.layout.spreadingSteps
-      ? { spreadingSteps: outcome.layout.spreadingSteps }
-      : {}),
-    ...(outcome.layoutPelengkap?.spreadingSteps
-      ? { spreadingStepsPelengkap: outcome.layoutPelengkap.spreadingSteps }
-      : {}),
-    layout: {
-      ...outcome.layout,
-      design: designs,
+    spreadingSteps: {
+      spreadingStepsUtama:
+        outcome.spreadingStepsUtama ?? outcome.layout.spreadingSteps ?? [],
+      spreadingStepsPelengkap:
+        outcome.spreadingStepsPelengkap ??
+        outcome.layoutPelengkap?.spreadingSteps ??
+        [],
     },
-    ...(outcome.layoutPelengkap
-      ? {
-          layoutPelengkap: {
+    layout: {
+      layoutUtama: {
+        ...outcome.layout,
+        design: designs,
+      },
+      layoutPelengkap: outcome.layoutPelengkap
+        ? {
             ...outcome.layoutPelengkap,
             design: designs,
-          },
-        }
-      : {}),
+          }
+        : null,
+    },
   };
 
   log.info("Job selesai", {

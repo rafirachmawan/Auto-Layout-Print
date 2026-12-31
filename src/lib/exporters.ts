@@ -921,7 +921,9 @@ export async function exportPreviewOverviewPng(
         : '';
     return `Zona ${z.zoneIndex} (${z.label}): 0–${z.yEndCm.toFixed(1)} cm${z.zoneIndex > 1 ? ` (segmen ${z.lengthCm.toFixed(1)} cm)` : ''} · ${z.stacks} gelaran (${z.fabricLayers} lapis)${colorSuffix}`;
   });
-  const stepPillLabels = spreadingSteps.map((st, idx) => `${idx + 1}. ${st}`);
+  const stepPillLabels = spreadingSteps.map(
+    (st, idx) => `${idx + 1}. ${st.replace(/^\d+\.\s*/, '')}`
+  );
   const zonePillFont = '600 11px ui-sans-serif, system-ui, sans-serif';
   const stepPillFont = '600 11px ui-sans-serif, system-ui, sans-serif';
   const stepPrefixW = 92;

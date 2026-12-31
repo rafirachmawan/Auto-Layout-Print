@@ -113,6 +113,11 @@ interface SavedLayoutPayload {
   batchDetail?: string;
   zones?: MarkerZone[];
   spreadingSteps?: string[];
+  totalGelaranPerWarna?: Array<{
+    warna?: string;
+    kainKe?: number;
+    jumlahGelaran?: number;
+  }>;
   productionReport?: MarkerProductionReport;
   efficiencySuggestion?: EfficiencySuggestion;
 }
@@ -130,12 +135,23 @@ function extractSavedComplementLayout(
       return null;
     }
     const obj = value as Record<string, unknown>;
-    if (obj.layoutPelengkap) {
+    const nestedLayout =
+      obj.layout && typeof obj.layout === "object"
+        ? (obj.layout as Record<string, unknown>)
+        : null;
+    const compCandidate = obj.layoutPelengkap ?? nestedLayout?.layoutPelengkap;
+    const tgObj =
+      obj.totalGelaran &&
+      typeof obj.totalGelaran === "object" &&
+      !Array.isArray(obj.totalGelaran)
+        ? (obj.totalGelaran as Record<string, unknown>)
+        : null;
+    const compGelaran =
+      obj.totalGelaranPelengkap ?? tgObj?.totalGelaranPelengkap;
+    if (compCandidate) {
       return extractSavedLayout({
-        layout: obj.layoutPelengkap,
-        ...(obj.totalGelaranPelengkap
-          ? { totalGelaran: obj.totalGelaranPelengkap }
-          : {}),
+        layout: compCandidate,
+        ...(compGelaran ? { totalGelaran: compGelaran } : {}),
       });
     }
     if (Array.isArray(obj.orders)) {
@@ -160,65 +176,80 @@ function extractSavedLayout(raw: unknown): SavedLayoutPayload | null {
       return null;
     }
     const obj = value as Record<string, unknown>;
-    const candidateRaw =
-      obj.layout ??
-      obj.layoutJson ??
-      (Array.isArray(obj.placedItems) ? obj : null);
-    if (candidateRaw) {
-      let parsed: unknown = candidateRaw;
-      if (typeof candidateRaw === "string") {
-        try {
-          parsed = JSON.parse(candidateRaw);
-        } catch {
-          parsed = null;
-        }
+    const rawLayoutField = obj.layout ?? obj.layoutJson ?? obj.layoutUtama;
+    let unwrappedLayout: unknown = rawLayoutField;
+    if (typeof unwrappedLayout === "string") {
+      try {
+        unwrappedLayout = JSON.parse(unwrappedLayout);
+      } catch {
+        unwrappedLayout = null;
       }
-      if (parsed && typeof parsed === "object") {
-        const p = parsed as Record<string, unknown>;
-        if (
-          Array.isArray(p.placedItems) &&
-          p.placedItems.length > 0 &&
-          Number.isFinite(Number(p.rollWidthCm)) &&
-          Number.isFinite(Number(p.totalLengthCm))
-        ) {
-          return {
-            design: Array.isArray(p.design)
-              ? (p.design as SavedDesignRef[]).filter(
-                  (d) =>
-                    d &&
-                    typeof d.idDesignPola === "string" &&
-                    typeof d.linkDesign === "string",
-                )
-              : undefined,
-            rollWidthCm: Number(p.rollWidthCm),
-            sideMarginCm: Math.max(0, Number(p.sideMarginCm) || 0),
-            topBottomMarginCm: Math.max(0, Number(p.topBottomMarginCm) || 0),
-            gapCm: Math.max(0, Number(p.gapCm) || 0),
-            allowRotation: p.allowRotation !== false,
-            totalLengthCm: Number(p.totalLengthCm),
-            totalItemsPlaced: Number(p.totalItemsPlaced) || p.placedItems.length,
-            placedItems: p.placedItems as SavedLayoutItem[],
-            ...(typeof p.isTurbular === "boolean"
-              ? { isTurbular: p.isTurbular }
+    }
+    if (
+      unwrappedLayout &&
+      typeof unwrappedLayout === "object" &&
+      "layoutUtama" in (unwrappedLayout as Record<string, unknown>) &&
+      (unwrappedLayout as Record<string, unknown>).layoutUtama
+    ) {
+      unwrappedLayout = (unwrappedLayout as Record<string, unknown>).layoutUtama;
+    }
+    const candidateRaw =
+      unwrappedLayout ??
+      (Array.isArray(obj.placedItems) ? obj : null);
+    if (candidateRaw && typeof candidateRaw === "object") {
+      const p = candidateRaw as Record<string, unknown>;
+      if (
+        Array.isArray(p.placedItems) &&
+        p.placedItems.length > 0 &&
+        Number.isFinite(Number(p.rollWidthCm)) &&
+        Number.isFinite(Number(p.totalLengthCm))
+      ) {
+        const tgList = Array.isArray(obj.totalGelaran)
+          ? (obj.totalGelaran as Array<{ jumlahGelaran?: unknown }>)
+          : obj.totalGelaran &&
+              typeof obj.totalGelaran === "object" &&
+              Array.isArray(
+                (obj.totalGelaran as Record<string, unknown>).totalGelaranUtama,
+              )
+            ? ((obj.totalGelaran as Record<string, unknown>)
+                .totalGelaranUtama as Array<{ jumlahGelaran?: unknown }>)
+            : null;
+        return {
+          design: Array.isArray(p.design)
+            ? (p.design as SavedDesignRef[]).filter(
+                (d) =>
+                  d &&
+                  typeof d.idDesignPola === "string" &&
+                  typeof d.linkDesign === "string",
+              )
+            : undefined,
+          rollWidthCm: Number(p.rollWidthCm),
+          sideMarginCm: Math.max(0, Number(p.sideMarginCm) || 0),
+          topBottomMarginCm: Math.max(0, Number(p.topBottomMarginCm) || 0),
+          gapCm: Math.max(0, Number(p.gapCm) || 0),
+          allowRotation: p.allowRotation !== false,
+          totalLengthCm: Number(p.totalLengthCm),
+          totalItemsPlaced: Number(p.totalItemsPlaced) || p.placedItems.length,
+          placedItems: p.placedItems as SavedLayoutItem[],
+          ...(typeof p.isTurbular === "boolean"
+            ? { isTurbular: p.isTurbular }
+            : {}),
+          ...(typeof p.isTubular === "boolean"
+            ? { isTubular: p.isTubular }
+            : {}),
+          ...(typeof p.efficiencyPercent === "number"
+            ? { efficiencyPercent: p.efficiencyPercent }
+            : {}),
+          ...(typeof p.totalGelaran === "number"
+            ? { totalGelaran: p.totalGelaran }
+            : tgList
+              ? {
+                  totalGelaran: tgList.reduce(
+                    (s, g) => s + Math.max(0, Number(g?.jumlahGelaran) || 0),
+                    0,
+                  ),
+                }
               : {}),
-            ...(typeof p.isTubular === "boolean"
-              ? { isTubular: p.isTubular }
-              : {}),
-            ...(typeof p.efficiencyPercent === "number"
-              ? { efficiencyPercent: p.efficiencyPercent }
-              : {}),
-            ...(typeof p.totalGelaran === "number"
-              ? { totalGelaran: p.totalGelaran }
-              : Array.isArray(obj.totalGelaran)
-                ? {
-                    totalGelaran: (
-                      obj.totalGelaran as Array<{ jumlahGelaran?: unknown }>
-                    ).reduce(
-                      (s, g) => s + Math.max(0, Number(g?.jumlahGelaran) || 0),
-                      0,
-                    ),
-                  }
-                : {}),
             ...(typeof p.totalLapis === "number"
               ? { totalLapis: p.totalLapis }
               : {}),
@@ -243,6 +274,15 @@ function extractSavedLayout(raw: unknown): SavedLayoutPayload | null {
             ...(Array.isArray(p.spreadingSteps)
               ? { spreadingSteps: p.spreadingSteps as string[] }
               : {}),
+            ...(Array.isArray(p.totalGelaranPerWarna)
+              ? {
+                  totalGelaranPerWarna: p.totalGelaranPerWarna as Array<{
+                    warna?: string;
+                    kainKe?: number;
+                    jumlahGelaran?: number;
+                  }>,
+                }
+              : {}),
             ...(p.productionReport && typeof p.productionReport === "object"
               ? {
                   productionReport:
@@ -265,7 +305,6 @@ function extractSavedLayout(raw: unknown): SavedLayoutPayload | null {
           };
         }
       }
-    }
     return null;
   };
   return visit(raw);
@@ -1307,9 +1346,38 @@ export default function HomePage() {
                       .map((id) => virtualItemsMap.get(id)?.fileName)
                       .filter((n): n is string => Boolean(n)),
                     ...(savedLayout.zones ? { zones: savedLayout.zones } : {}),
-                    ...(savedLayout.spreadingSteps
-                      ? { spreadingSteps: savedLayout.spreadingSteps }
-                      : {}),
+                    ...(() => {
+                      if (
+                        savedLayout.spreadingSteps &&
+                        savedLayout.spreadingSteps.length > 0
+                      ) {
+                        return { spreadingSteps: savedLayout.spreadingSteps };
+                      }
+                      const lenStr = totalLengthCm.toFixed(1);
+                      if (
+                        savedLayout.totalGelaranPerWarna &&
+                        savedLayout.totalGelaranPerWarna.length > 0
+                      ) {
+                        return {
+                          spreadingSteps: savedLayout.totalGelaranPerWarna.map(
+                            (g, idx) => {
+                              const w = String(g.warna ?? "KAIN").trim().toUpperCase();
+                              const k = Number(g.kainKe) || 1;
+                              const glr = Math.max(1, Number(g.jumlahGelaran) || 1);
+                              return `${idx + 1}. [${w} ke-${k}] Gelar ${glr} glr × ${lenStr} cm (0.0–${lenStr} cm · Full)`;
+                            },
+                          ),
+                        };
+                      }
+                      if (stacks > 0 && totalLengthCm > 0) {
+                        return {
+                          spreadingSteps: [
+                            `1. Gelar ${stacks} glr × ${lenStr} cm (0.0–${lenStr} cm · Full)`,
+                          ],
+                        };
+                      }
+                      return {};
+                    })(),
                     ...(savedLayout.productionReport
                       ? { productionReport: savedLayout.productionReport }
                       : {}),

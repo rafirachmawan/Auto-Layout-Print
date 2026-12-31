@@ -9,15 +9,338 @@ import type {
 } from "../../src/types/gangsheet";
 import { packWithSparrow } from "./sparrow";
 import type {
-  CadanganStokEntry,
   NormalizedPermintaanItem,
   PackConfig,
   PackItem,
   PackOutcome,
+  SavedLayout,
   SavedLayoutItem,
+  StokTambahanEntry,
   TargetStokEntry,
   TotalGelaranByColor,
 } from "./types";
+
+const MAX_PCS_PER_ROLL = 120;
+
+function splitCountAcrossRolls(
+  total: number,
+  rollWeights: Array<{ kainKe: number; pcs: number }>,
+): Array<{ kainKe: number; count: number }> {
+  if (total <= 0) return [];
+  if (rollWeights.length <= 1) {
+    return [{ kainKe: rollWeights[0]?.kainKe ?? 1, count: total }];
+  }
+  const sumW = rollWeights.reduce((s, r) => s + Math.max(1, r.pcs), 0);
+  const raw = rollWeights.map((r) => {
+    const exact = (total * Math.max(1, r.pcs)) / Math.max(1, sumW);
+    const floorVal = Math.floor(exact);
+    return { kainKe: r.kainKe, floorVal, frac: exact - floorVal };
+  });
+  let allocated = raw.reduce((s, r) => s + r.floorVal, 0);
+  const rem = total - allocated;
+  const order = [...raw].sort((a, b) => b.frac - a.frac || a.kainKe - b.kainKe);
+  for (let i = 0; i < rem; i++) {
+    order[i % order.length].floorVal += 1;
+    allocated += 1;
+  }
+  return raw
+    .filter((r) => r.floorVal > 0)
+    .map((r) => ({ kainKe: r.kainKe, count: r.floorVal }));
+}
+
+function annotateStepsWithRolls(
+  rawSteps: string[],
+  rollWeightsByColor: Map<string, Array<{ kainKe: number; pcs: number }>>,
+): string[] {
+  const expanded: string[] = [];
+  for (const raw of rawSteps) {
+    const cleaned = raw.replace(/^\d+\.\s*/, "").trim();
+    const mBracket = cleaned.match(/^\[([^\]]+)\]\s*(.*)$/);
+    if (!mBracket) {
+      expanded.push(cleaned);
+      continue;
+    }
+    const bracketLabel = mBracket[1].trim();
+    const rest = mBracket[2].trim();
+    const mParen = bracketLabel.match(/\(([^)]+)\)\s*$/);
+    const plainWarna = (mParen ? mParen[1] : bracketLabel).trim().toUpperCase();
+    const weights = rollWeightsByColor.get(plainWarna) ?? [{ kainKe: 1, pcs: 1 }];
+
+    if (weights.length <= 1) {
+      const k = weights[0]?.kainKe ?? 1;
+      expanded.push(`[${bracketLabel} ke-${k}] ${rest}`);
+      continue;
+    }
+
+    const mGlr = rest.match(/^(.*?(?:Gelar\s+|\+))(\d+)(\s+glr.*)$/i);
+    if (!mGlr) {
+      for (const w of weights) {
+        expanded.push(`[${bracketLabel} ke-${w.kainKe}] ${rest}`);
+      }
+      continue;
+    }
+    const prefix = mGlr[1];
+    const totalGlr = Number(mGlr[2]) || 0;
+    const suffix = mGlr[3];
+    const parts = splitCountAcrossRolls(totalGlr, weights);
+    for (const part of parts) {
+      expanded.push(
+        `[${bracketLabel} ke-${part.kainKe}] ${prefix}${part.count}${suffix}`,
+      );
+    }
+  }
+  return expanded.map((step, idx) => `${idx + 1}. ${step}`);
+}
+
+interface ExtraBucket {
+  warna: string;
+  ukuran: string;
+  kodeProduk: string;
+  kategoriSlug: string;
+  patternKey: string;
+  qty: number;
+}
+
+function parseColorLabel(rawLabel: string): {
+  kodeProduk: string;
+  warna: string;
+} {
+  const m = rawLabel.trim().match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+  if (m) {
+    return {
+      kodeProduk: m[1].trim().toUpperCase(),
+      warna: m[2].trim().toUpperCase(),
+    };
+  }
+  return { kodeProduk: "", warna: rawLabel.trim().toUpperCase() };
+}
+
+function addExtraBucket(
+  map: Map<string, ExtraBucket>,
+  bucket: ExtraBucket,
+): void {
+  if (bucket.qty <= 0) return;
+  const key = `${bucket.warna}|${bucket.kodeProduk}|${bucket.patternKey}|${bucket.ukuran}`;
+  const existing = map.get(key);
+  if (existing) {
+    existing.qty += bucket.qty;
+    if (!existing.kategoriSlug && bucket.kategoriSlug) {
+      existing.kategoriSlug = bucket.kategoriSlug;
+    }
+  } else {
+    map.set(key, { ...bucket });
+  }
+}
+
+function buildRollSplitPayload(params: {
+  permintaanList: NormalizedPermintaanItem[];
+  extraBuckets: Map<string, ExtraBucket>;
+  rawGelaranUtama: Array<{ warna: string; jumlahGelaran: number }>;
+  rawGelaranPelengkap: Array<{ warna: string; jumlahGelaran: number }>;
+  rawStepsUtama: string[];
+  rawStepsPelengkap: string[];
+  metaByColor: Map<string, { kodeProduk: string; kategoriSlug: string }>;
+}): {
+  totalGelaranUtama: TotalGelaranByColor[];
+  totalGelaranPelengkap: TotalGelaranByColor[];
+  targetStok: TargetStokEntry[];
+  stokTambahan: StokTambahanEntry[];
+  spreadingStepsUtama: string[];
+  spreadingStepsPelengkap: string[];
+} {
+  const {
+    permintaanList,
+    extraBuckets,
+    rawGelaranUtama,
+    rawGelaranPelengkap,
+    rawStepsUtama,
+    rawStepsPelengkap,
+    metaByColor,
+  } = params;
+
+  const targetStok: TargetStokEntry[] = [];
+  const stokTambahan: StokTambahanEntry[] = [];
+  const rollWeightsByColor = new Map<
+    string,
+    Array<{ kainKe: number; pcs: number }>
+  >();
+
+  // Daftar warna unik sesuai urutan permintaan + warna dari gelaran
+  const colorOrder: string[] = [];
+  for (const p of permintaanList) {
+    const w = p.warna.trim().toUpperCase();
+    if (w && !colorOrder.includes(w)) colorOrder.push(w);
+  }
+  for (const g of [...rawGelaranUtama, ...rawGelaranPelengkap]) {
+    const w = g.warna.trim().toUpperCase();
+    if (w && !colorOrder.includes(w)) colorOrder.push(w);
+  }
+
+  const remainingExtra = new Map<string, ExtraBucket>();
+  for (const [k, v] of extraBuckets.entries()) {
+    remainingExtra.set(k, { ...v });
+  }
+
+  for (const warna of colorOrder) {
+    let kainKe = 1;
+    let rollUsed = 0;
+    const pcsByRoll = new Map<number, number>();
+    const addRollPcs = (r: number, pcs: number) => {
+      if (pcs <= 0) return;
+      pcsByRoll.set(r, (pcsByRoll.get(r) ?? 0) + pcs);
+    };
+
+    const colorPerms = permintaanList.filter(
+      (p) => p.warna.trim().toUpperCase() === warna,
+    );
+
+    for (const p of colorPerms) {
+      const sz = p.ukuran.trim().toUpperCase();
+      const pKode = (p.kodeProduk || "").trim().toUpperCase();
+      const pPk = (p.kodePola || p.idDesignPola || "").trim().toUpperCase();
+      const pId = (p.idDesignPola || "").trim().toUpperCase();
+
+      // Cocokkan ekstra secara presisi per (warna, kodeProduk/patternKey, ukuran)
+      // agar 2 pola berbeda dengan warna & ukuran yang sama tidak saling bentrok.
+      let remExtra = 0;
+      for (const bucket of remainingExtra.values()) {
+        if (bucket.qty <= 0) continue;
+        if (bucket.warna !== warna || bucket.ukuran !== sz) continue;
+        if (bucket.kodeProduk && pKode && bucket.kodeProduk !== pKode) continue;
+        if (
+          bucket.patternKey &&
+          pPk &&
+          bucket.patternKey !== pPk &&
+          bucket.patternKey !== pId
+        ) {
+          continue;
+        }
+        remExtra += bucket.qty;
+        bucket.qty = 0;
+      }
+
+      let remTarget = Math.max(0, p.jumlah);
+
+      while (remTarget > 0 || remExtra > 0) {
+        if (rollUsed >= MAX_PCS_PER_ROLL) {
+          kainKe += 1;
+          rollUsed = 0;
+        }
+        const cap = MAX_PCS_PER_ROLL - rollUsed;
+        const takeTarget = Math.min(remTarget, cap);
+        const takeExtra = Math.min(remExtra, cap - takeTarget);
+        targetStok.push({
+          ...(p.idPermintaan ? { idPermintaan: p.idPermintaan } : {}),
+          kodeProduk: p.kodeProduk,
+          kategoriSlug: p.kategoriSlug,
+          warna,
+          kainKe,
+          ukuran: sz,
+          jumlah: takeTarget,
+          jumlahTambahan: takeExtra,
+        });
+        rollUsed += takeTarget + takeExtra;
+        addRollPcs(kainKe, takeTarget + takeExtra);
+        remTarget -= takeTarget;
+        remExtra -= takeExtra;
+      }
+    }
+
+    // Sisa ekstra untuk ukuran/pola yang tidak diminta oleh warna ini -> masuk stokTambahan
+    const fallbackMeta = metaByColor.get(warna) ?? {
+      kodeProduk: colorPerms[0]?.kodeProduk ?? "",
+      kategoriSlug: colorPerms[0]?.kategoriSlug ?? "",
+    };
+    for (const bucket of remainingExtra.values()) {
+      if (bucket.warna !== warna || bucket.qty <= 0) continue;
+      let remExtra = bucket.qty;
+      bucket.qty = 0;
+      while (remExtra > 0) {
+        if (rollUsed >= MAX_PCS_PER_ROLL) {
+          kainKe += 1;
+          rollUsed = 0;
+        }
+        const cap = MAX_PCS_PER_ROLL - rollUsed;
+        const takeExtra = Math.min(remExtra, cap);
+        stokTambahan.push({
+          kodeProduk: bucket.kodeProduk || fallbackMeta.kodeProduk,
+          kategoriSlug: bucket.kategoriSlug || fallbackMeta.kategoriSlug,
+          warna,
+          kainKe,
+          ukuran: bucket.ukuran,
+          jumlah: takeExtra,
+          jumlahTambahan: 0,
+        });
+        rollUsed += takeExtra;
+        addRollPcs(kainKe, takeExtra);
+        remExtra -= takeExtra;
+      }
+    }
+
+    const weights = Array.from(pcsByRoll.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([r, pcs]) => ({ kainKe: r, pcs }));
+    rollWeightsByColor.set(
+      warna,
+      weights.length > 0 ? weights : [{ kainKe: 1, pcs: 1 }],
+    );
+  }
+
+  const totalGelaranUtama: TotalGelaranByColor[] = [];
+  for (const g of rawGelaranUtama) {
+    const w = g.warna.trim().toUpperCase();
+    const weights = rollWeightsByColor.get(w) ?? [{ kainKe: 1, pcs: 1 }];
+    for (const part of splitCountAcrossRolls(g.jumlahGelaran, weights)) {
+      totalGelaranUtama.push({
+        warna: w,
+        kainKe: part.kainKe,
+        jumlahGelaran: part.count,
+      });
+    }
+  }
+
+  // Gelaran & langkah Pelengkap Sisa selalu mengikuti roll terakhir (kainKe tertinggi)
+  // untuk warna tersebut, agar selaras dengan tambahan pcs yang masuk di roll terakhir.
+  const lastRollWeightsByColor = new Map<
+    string,
+    Array<{ kainKe: number; pcs: number }>
+  >();
+  for (const [w, weights] of rollWeightsByColor.entries()) {
+    const last = weights[weights.length - 1] ?? { kainKe: 1, pcs: 1 };
+    lastRollWeightsByColor.set(w, [{ kainKe: last.kainKe, pcs: Math.max(1, last.pcs) }]);
+  }
+
+  const totalGelaranPelengkap: TotalGelaranByColor[] = [];
+  for (const g of rawGelaranPelengkap) {
+    const w = g.warna.trim().toUpperCase();
+    const lastRoll = lastRollWeightsByColor.get(w)?.[0]?.kainKe ?? 1;
+    if (g.jumlahGelaran > 0) {
+      totalGelaranPelengkap.push({
+        warna: w,
+        kainKe: lastRoll,
+        jumlahGelaran: g.jumlahGelaran,
+      });
+    }
+  }
+
+  const spreadingStepsUtama = annotateStepsWithRolls(
+    rawStepsUtama,
+    rollWeightsByColor,
+  );
+  const spreadingStepsPelengkap = annotateStepsWithRolls(
+    rawStepsPelengkap,
+    lastRollWeightsByColor,
+  );
+
+  return {
+    totalGelaranUtama,
+    totalGelaranPelengkap,
+    targetStok,
+    stokTambahan,
+    spreadingStepsUtama,
+    spreadingStepsPelengkap,
+  };
+}
 
 function gcdTwo(a: number, b: number): number {
   let x = Math.abs(Math.round(a));
@@ -250,7 +573,7 @@ function computeColorBreakdown(
   isTurbular: boolean,
 ): {
   totalGelaranByColor: TotalGelaranByColor[];
-  cadanganStok: CadanganStokEntry[];
+  stokTambahan: StokTambahanEntry[];
   targetStok: TargetStokEntry[];
   totalStacksAllColors: number;
   totalProducedPcs: number;
@@ -264,9 +587,19 @@ function computeColorBreakdown(
 
   // Kumpulkan daftar warna unik sesuai urutan masuk
   const colors: string[] = [];
+  const metaByColor = new Map<
+    string,
+    { kodeProduk: string; kategoriSlug: string }
+  >();
   for (const p of permintaanList) {
-    const w = p.warna || "DEFAULT";
+    const w = (p.warna || "DEFAULT").trim().toUpperCase();
     if (!colors.includes(w)) colors.push(w);
+    if (!metaByColor.has(w)) {
+      metaByColor.set(w, {
+        kodeProduk: p.kodeProduk,
+        kategoriSlug: p.kategoriSlug,
+      });
+    }
   }
 
   // Kumpulkan setiap kombinasi unik (idDesignPola, ukuran) yang ada di meja
@@ -295,16 +628,29 @@ function computeColorBreakdown(
     }
   }
 
-  // Gabungkan permintaan dengan (warna, idDesignPola, ukuran) yang sama (mis. LSP PUTIH XL 5 + 6 = 11)
   const demandByColorSlot = new Map<string, number>();
   for (const p of permintaanList) {
-    const w = p.warna || "DEFAULT";
+    const w = (p.warna || "DEFAULT").trim().toUpperCase();
     const key = `${w}|${p.idDesignPola}|${p.ukuran}`;
     demandByColorSlot.set(key, (demandByColorSlot.get(key) ?? 0) + p.jumlah);
   }
 
-  const totalGelaranByColor: TotalGelaranByColor[] = [];
-  const cadanganAgg = new Map<string, CadanganStokEntry>();
+  const rawGelaranUtama: Array<{ warna: string; jumlahGelaran: number }> = [];
+  const extraBuckets = new Map<string, ExtraBucket>();
+  const metaByColorAndDesign = new Map<
+    string,
+    { kodeProduk: string; kategoriSlug: string }
+  >();
+  for (const p of permintaanList) {
+    const w = (p.warna || "DEFAULT").trim().toUpperCase();
+    const dpKey = `${w}|${p.idDesignPola}`;
+    if (!metaByColorAndDesign.has(dpKey)) {
+      metaByColorAndDesign.set(dpKey, {
+        kodeProduk: p.kodeProduk,
+        kategoriSlug: p.kategoriSlug,
+      });
+    }
+  }
   let totalStacksAllColors = 0;
   let totalProducedPcs = 0;
   let totalExtraPcs = 0;
@@ -320,7 +666,7 @@ function computeColorBreakdown(
       }
     }
 
-    totalGelaranByColor.push({ warna, jumlahGelaran: gelaranForColor });
+    rawGelaranUtama.push({ warna, jumlahGelaran: gelaranForColor });
     totalStacksAllColors += gelaranForColor;
 
     for (const slot of slotMap.values()) {
@@ -333,40 +679,39 @@ function computeColorBreakdown(
       totalExtraPcs += extra;
 
       if (extra > 0) {
-        const cKey = `${slot.kodePola}|${slot.kategoriSlug}|${slot.ukuran}|${warna}`;
-        const prev = cadanganAgg.get(cKey);
-        if (prev) {
-          prev.jumlah += extra;
-        } else {
-          cadanganAgg.set(cKey, {
-            kodePola: slot.kodePola,
-            kategoriSlug: slot.kategoriSlug,
-            ukuran: slot.ukuran,
-            jumlah: extra,
-            warna,
-          });
-        }
+        const slotMeta = metaByColorAndDesign.get(
+          `${warna}|${slot.idDesignPola}`,
+        );
+        addExtraBucket(extraBuckets, {
+          warna,
+          ukuran: slot.ukuran,
+          kodeProduk: (slotMeta?.kodeProduk ?? "").trim().toUpperCase(),
+          kategoriSlug: slotMeta?.kategoriSlug || slot.kategoriSlug,
+          patternKey: (slot.kodePola || slot.idDesignPola).trim().toUpperCase(),
+          qty: extra,
+        });
       }
     }
   }
 
-  const targetStok: TargetStokEntry[] = permintaanList.map((p) => ({
-    ...(p.idPermintaan ? { idPermintaan: p.idPermintaan } : {}),
-    kodeProduk: p.kodeProduk,
-    kategoriSlug: p.kategoriSlug,
-    warna: p.warna,
-    ukuran: p.ukuran,
-    jumlah: p.jumlah,
-  }));
+  const split = buildRollSplitPayload({
+    permintaanList,
+    extraBuckets,
+    rawGelaranUtama,
+    rawGelaranPelengkap: [],
+    rawStepsUtama: [],
+    rawStepsPelengkap: [],
+    metaByColor,
+  });
 
-  const colorSummaryLine = totalGelaranByColor
-    .map((g) => `${g.warna}: ${g.jumlahGelaran} glr`)
+  const colorSummaryLine = split.totalGelaranUtama
+    .map((g) => `${g.warna} ke-${g.kainKe}: ${g.jumlahGelaran} glr`)
     .join(" · ");
 
   return {
-    totalGelaranByColor,
-    cadanganStok: Array.from(cadanganAgg.values()),
-    targetStok,
+    totalGelaranByColor: split.totalGelaranUtama,
+    stokTambahan: split.stokTambahan,
+    targetStok: split.targetStok,
     totalStacksAllColors,
     totalProducedPcs,
     totalExtraPcs,
@@ -541,30 +886,121 @@ export async function packAgentMarker(
         chosenMap = makeKMap(chosenK);
         stacks = Math.max(1, Math.ceil(activeGcd / chosenK));
       } else {
-        // 1 unit rasio FPB > maxLengthCm: skalakan proporsional ke S gelaran agar <= maxLengthCm!
-        const estS = Math.max(
-          2,
-          Math.ceil((unitArea * activeGcd) / Math.max(1, printableW * targetMidCm * 0.84)),
+        // 1 unit rasio FPB > maxLengthCm: bangun peta proporsional per grup (pola, ukuran)
+        // agar panjang marker benar-benar masuk [minLengthCm, maxLengthCm] (500–600 cm)
+        // lalu sisanya ditumpuk ke atas!
+        const sizeGroups = new Map<
+          string,
+          { itemIds: string[]; demand: number; areaPerSet: number }
+        >();
+        for (const it of items) {
+          const gKey = `${it.idDesignPola || ""}|${it.size.trim().toUpperCase() || it.id}`;
+          const dem = patternDemandById.get(it.id) ?? 1;
+          const existing = sizeGroups.get(gKey);
+          if (existing) {
+            existing.itemIds.push(it.id);
+            existing.demand = Math.max(existing.demand, dem);
+            existing.areaPerSet += it.wCm * it.hCm;
+          } else {
+            sizeGroups.set(gKey, {
+              itemIds: [it.id],
+              demand: dem,
+              areaPerSet: it.wCm * it.hCm,
+            });
+          }
+        }
+        const groups = Array.from(sizeGroups.values());
+        const minTotalSets = groups.length;
+        const maxTotalSets = groups.reduce((s, g) => s + g.demand, 0);
+        const avgSetArea =
+          groups.reduce((s, g) => s + g.areaPerSet, 0) / Math.max(1, groups.length);
+        const estSets = Math.max(
+          minTotalSets,
+          Math.min(
+            maxTotalSets,
+            Math.round((printableW * targetMidCm * 0.9) / Math.max(1, avgSetArea)),
+          ),
         );
-        let bestScaled: { map: Map<string, number>; s: number; len: number } | null = null;
-        for (const sTry of [estS, estS + 1, Math.max(2, estS - 1)]) {
-          if (sTry > maxPatternDemand) continue;
-          const sMap = buildScaledMapForStacks(items, patternDemandById, sTry);
-          const trialItems = items.map((it) => ({ ...it, qty: sMap.get(it.id) ?? 1 }));
+
+        const buildProportionalMap = (totalSets: number) => {
+          const qByGroup = groups.map(() => 1);
+          let rem = Math.max(0, totalSets - groups.length);
+          while (rem > 0) {
+            let bestIdx = -1;
+            let bestScore = -1;
+            for (let i = 0; i < groups.length; i++) {
+              if (qByGroup[i] >= groups[i].demand) continue;
+              const score = groups[i].demand / qByGroup[i];
+              if (score > bestScore) {
+                bestScore = score;
+                bestIdx = i;
+              }
+            }
+            if (bestIdx < 0) break;
+            qByGroup[bestIdx] += 1;
+            rem -= 1;
+          }
+          const m = new Map<string, number>();
+          let sReq = 1;
+          for (let i = 0; i < groups.length; i++) {
+            const q = qByGroup[i];
+            sReq = Math.max(sReq, Math.ceil(groups[i].demand / q));
+            for (const id of groups[i].itemIds) m.set(id, q);
+          }
+          return { map: m, s: sReq };
+        };
+
+        const scaledTried = new Set<number>();
+        let bestScaledInRange: { map: Map<string, number>; s: number; len: number } | null = null;
+        let bestScaledUnder: { map: Map<string, number>; s: number; len: number } | null = null;
+        let bestScaledAny: { map: Map<string, number>; s: number; len: number } | null = null;
+
+        let curSets = estSets;
+        for (let step = 0; step < 5; step++) {
+          const clampedSets = Math.max(minTotalSets, Math.min(maxTotalSets, curSets));
+          if (scaledTried.has(clampedSets)) break;
+          scaledTried.add(clampedSets);
+
+          const cand = buildProportionalMap(clampedSets);
+          const trialItems = items.map((it) => ({ ...it, qty: cand.map.get(it.id) ?? 1 }));
           const r = await packWithSparrow(trialItems, {
             ...packConfig,
             allowRotation: true,
             timeLimitSec: 5,
           });
-          if (r.unplaced.length === 0 && r.totalLengthCm <= maxLengthCm) {
-            if (!bestScaled || r.totalLengthCm > bestScaled.len) {
-              bestScaled = { map: sMap, s: sTry, len: r.totalLengthCm };
+          if (r.unplaced.length === 0 && r.totalLengthCm > 0) {
+            const rec = { map: cand.map, s: cand.s, len: r.totalLengthCm };
+            if (!bestScaledAny || rec.len < bestScaledAny.len) bestScaledAny = rec;
+            if (rec.len >= minLengthCm && rec.len <= maxLengthCm) {
+              bestScaledInRange = rec;
+              break;
             }
+            if (rec.len <= maxLengthCm) {
+              if (!bestScaledUnder || rec.len > bestScaledUnder.len) {
+                bestScaledUnder = rec;
+              }
+              if (clampedSets >= maxTotalSets) break;
+              curSets = clampedSets + 1;
+            } else {
+              if (clampedSets <= minTotalSets) break;
+              curSets = Math.max(
+                minTotalSets,
+                Math.min(
+                  clampedSets - 1,
+                  Math.floor((maxLengthCm / rec.len) * clampedSets),
+                ),
+              );
+            }
+          } else {
+            if (clampedSets <= minTotalSets) break;
+            curSets = clampedSets - 1;
           }
         }
-        if (bestScaled) {
-          chosenMap = bestScaled.map;
-          stacks = bestScaled.s;
+
+        const picked = bestScaledInRange ?? bestScaledUnder ?? bestScaledAny;
+        if (picked) {
+          chosenMap = picked.map;
+          stacks = picked.s;
         }
       }
     }
@@ -606,16 +1042,36 @@ export async function packAgentMarker(
       ? `${finalOut.totalItemsPlaced} bagian (${colorInfo.colorSummaryLine}) · Total ${finalHasil} pcs (+${finalCadangan} cadangan)`
       : prod.batchDetail;
 
+    const kodeByWarna = new Map<string, string>();
+    for (const p of permintaanList) {
+      const w = (p.warna || "").trim().toUpperCase();
+      if (w && p.kodeProduk && !kodeByWarna.has(w)) {
+        kodeByWarna.set(w, p.kodeProduk.trim().toUpperCase());
+      }
+    }
+    const lenLabel = finalOut.totalLengthCm.toFixed(1);
+    const finishSpreadingSteps = colorInfo
+      ? colorInfo.totalGelaranByColor.map((g, idx) => {
+          const kp = kodeByWarna.get(g.warna);
+          const lbl = kp ? `${kp} (${g.warna})` : g.warna;
+          return `${idx + 1}. [${lbl} ke-${g.kainKe}] Gelar ${g.jumlahGelaran} glr × ${lenLabel} cm (0.0–${lenLabel} cm · Full)`;
+        })
+      : [
+          `1. Gelar ${finalStacks} glr × ${lenLabel} cm (0.0–${lenLabel} cm · Full)`,
+        ];
+
     return {
       ...finalOut,
       computeTimeMs: Math.round(performance.now() - started),
       ...(colorInfo
         ? {
             totalGelaranByColor: colorInfo.totalGelaranByColor,
-            cadanganStok: colorInfo.cadanganStok,
+            stokTambahan: colorInfo.stokTambahan,
             targetStok: colorInfo.targetStok,
           }
         : {}),
+      spreadingStepsUtama: finishSpreadingSteps,
+      spreadingStepsPelengkap: [],
       layout: {
         ...finalOut.layout,
         isTurbular: false,
@@ -627,6 +1083,7 @@ export async function packAgentMarker(
         cadanganSet: finalCadangan,
         targetSummary,
         batchDetail: finalBatchDetail,
+        spreadingSteps: finishSpreadingSteps,
         ...(colorInfo
           ? { totalGelaranPerWarna: colorInfo.totalGelaranByColor }
           : {}),
@@ -757,80 +1214,6 @@ export async function packAgentMarker(
     };
   });
 
-  // Susun totalGelaranByColor, cadanganStok (dengan ukuran!), dan targetStok (dengan idPermintaan!)
-  const hasColor = permintaanList.some((p) => p.warna.length > 0);
-  const totalGelaranByColor: TotalGelaranByColor[] = [];
-  const cadanganStok: CadanganStokEntry[] = [];
-  const targetStok: TargetStokEntry[] = permintaanList.map((p) => ({
-    ...(p.idPermintaan ? { idPermintaan: p.idPermintaan } : {}),
-    kodeProduk: p.kodeProduk,
-    kategoriSlug: p.kategoriSlug,
-    warna: p.warna,
-    ukuran: p.ukuran,
-    jumlah: p.jumlah,
-  }));
-
-  if (hasColor && primaryBatch.productionReport?.byColor) {
-    // Meta (kodePola, kategoriSlug, ukuran) per groupLabel (mendukung multi-pola seperti "POLA-KAOS XL")
-    const metaByGroup = new Map<
-      string,
-      { kodePola: string; kategoriSlug: string; ukuran: string }
-    >();
-    for (const p of permintaanList) {
-      const sz = p.ukuran.trim().toUpperCase();
-      const pk = getItemPatternKey(p);
-      const grpKey = pk ? `${pk} ${sz}` : sz;
-      if (!metaByGroup.has(grpKey)) {
-        metaByGroup.set(grpKey, {
-          kodePola: p.kodePola,
-          kategoriSlug: p.kategoriSlug,
-          ukuran: sz,
-        });
-      }
-      if (!metaByGroup.has(sz)) {
-        metaByGroup.set(sz, {
-          kodePola: p.kodePola,
-          kategoriSlug: p.kategoriSlug,
-          ukuran: sz,
-        });
-      }
-    }
-
-    const gelaranByWarna = new Map<string, number>();
-    for (const c of primaryBatch.productionReport.byColor) {
-      // Ambil nama warna asli (hilangkan awalan KODE jika formatnya "LSP (PUTIH)")
-      const mWarna = c.warna.match(/\(([^)]+)\)\s*$/);
-      const plainWarna = mWarna ? mWarna[1].trim().toUpperCase() : c.warna;
-      gelaranByWarna.set(
-        plainWarna,
-        (gelaranByWarna.get(plainWarna) ?? 0) + c.totalGelaran,
-      );
-
-      for (const cp of c.cadanganPcsDetail) {
-        const mCad = cp.match(/^(.+?)\s*:\s*\+(\d+)/i);
-        if (!mCad) continue;
-        const grp = mCad[1].trim().toUpperCase();
-        const jml = Number(mCad[2]) || 0;
-        if (jml <= 0) continue;
-        const meta = metaByGroup.get(grp) ?? {
-          kodePola: "",
-          kategoriSlug: "",
-          ukuran: grp,
-        };
-        cadanganStok.push({
-          kodePola: meta.kodePola,
-          kategoriSlug: meta.kategoriSlug,
-          ukuran: meta.ukuran,
-          jumlah: jml,
-          warna: plainWarna,
-        });
-      }
-    }
-    for (const [warna, jumlahGelaran] of gelaranByWarna.entries()) {
-      totalGelaranByColor.push({ warna, jumlahGelaran });
-    }
-  }
-
   // Bangun Kanvas Pelengkap Sisa (terpisah dari Kanvas Utama) jika ada sisa bagian lepas
   const complement = buildComplementCanvas(
     primaryBatch,
@@ -845,9 +1228,143 @@ export async function packAgentMarker(
     },
   );
 
-  let layoutPelengkap: PackOutcome["layoutPelengkap"];
-  let totalLengthPelengkapCm: number | undefined;
-  let totalGelaranPelengkapByColor: TotalGelaranByColor[] | undefined;
+  // Kumpulkan gelaran mentah Utama & Pelengkap serta semua ekstra pcs utuh per (warna, kodeProduk/pola, ukuran)
+  const hasColor = permintaanList.some((p) => p.warna.length > 0);
+  const rawGelaranUtama: Array<{ warna: string; jumlahGelaran: number }> = [];
+  const extraBuckets = new Map<string, ExtraBucket>();
+  const metaByColor = new Map<
+    string,
+    { kodeProduk: string; kategoriSlug: string }
+  >();
+  const metaByColorAndKode = new Map<
+    string,
+    { kodeProduk: string; kategoriSlug: string }
+  >();
+  const metaByColorAndPk = new Map<
+    string,
+    { kodeProduk: string; kategoriSlug: string }
+  >();
+  const groupInfoMap = new Map<
+    string,
+    { ukuran: string; patternKey: string }
+  >();
+  for (const p of permintaanList) {
+    const w = p.warna.trim().toUpperCase();
+    const sz = p.ukuran.trim().toUpperCase();
+    const kp = (p.kodeProduk || "").trim().toUpperCase();
+    const pk = getItemPatternKey(p) ?? "";
+    if (w && !metaByColor.has(w)) {
+      metaByColor.set(w, {
+        kodeProduk: p.kodeProduk,
+        kategoriSlug: p.kategoriSlug,
+      });
+    }
+    if (w && kp && !metaByColorAndKode.has(`${w}|${kp}`)) {
+      metaByColorAndKode.set(`${w}|${kp}`, {
+        kodeProduk: p.kodeProduk,
+        kategoriSlug: p.kategoriSlug,
+      });
+    }
+    if (w && pk && !metaByColorAndPk.has(`${w}|${pk}`)) {
+      metaByColorAndPk.set(`${w}|${pk}`, {
+        kodeProduk: p.kodeProduk,
+        kategoriSlug: p.kategoriSlug,
+      });
+    }
+    if (pk) {
+      groupInfoMap.set(`${pk} ${sz}`, { ukuran: sz, patternKey: pk });
+    }
+    if (!groupInfoMap.has(sz)) {
+      groupInfoMap.set(sz, { ukuran: sz, patternKey: "" });
+    }
+  }
+
+  if (hasColor && primaryBatch.productionReport?.byColor) {
+    const gelaranByWarna = new Map<string, number>();
+    for (const c of primaryBatch.productionReport.byColor) {
+      const { kodeProduk: labelKode, warna: plainWarna } = parseColorLabel(
+        c.warna,
+      );
+      gelaranByWarna.set(
+        plainWarna,
+        (gelaranByWarna.get(plainWarna) ?? 0) + c.totalGelaran,
+      );
+
+      for (const cp of c.cadanganPcsDetail) {
+        const mCad = cp.match(/^(.+?)\s*:\s*\+(\d+)/i);
+        if (!mCad) continue;
+        const grp = mCad[1].trim().toUpperCase();
+        const jml = Number(mCad[2]) || 0;
+        if (jml <= 0) continue;
+        const gInfo = groupInfoMap.get(grp) ?? { ukuran: grp, patternKey: "" };
+        const meta =
+          (labelKode
+            ? metaByColorAndKode.get(`${plainWarna}|${labelKode}`)
+            : undefined) ??
+          (gInfo.patternKey
+            ? metaByColorAndPk.get(`${plainWarna}|${gInfo.patternKey}`)
+            : undefined) ??
+          metaByColor.get(plainWarna);
+        addExtraBucket(extraBuckets, {
+          warna: plainWarna,
+          ukuran: gInfo.ukuran,
+          kodeProduk: labelKode || (meta?.kodeProduk ?? "").trim().toUpperCase(),
+          kategoriSlug: meta?.kategoriSlug ?? "",
+          patternKey: gInfo.patternKey,
+          qty: jml,
+        });
+      }
+    }
+    for (const [warna, jumlahGelaran] of gelaranByWarna.entries()) {
+      rawGelaranUtama.push({ warna, jumlahGelaran });
+    }
+  }
+
+  const rawGelaranPelengkap: Array<{ warna: string; jumlahGelaran: number }> =
+    complement?.totalGelaranPelengkapByColor ?? [];
+
+  if (hasColor && complement && complement.addedWholePcsByColor.length > 0) {
+    for (const added of complement.addedWholePcsByColor) {
+      if (added.pcs <= 0) continue;
+      const { kodeProduk: labelKode, warna: plainWarna } = parseColorLabel(
+        added.warna,
+      );
+      const grpUpper = added.groupLabel.trim().toUpperCase();
+      const gInfo = groupInfoMap.get(grpUpper) ?? {
+        ukuran: grpUpper,
+        patternKey: "",
+      };
+      const meta =
+        (labelKode
+          ? metaByColorAndKode.get(`${plainWarna}|${labelKode}`)
+          : undefined) ??
+        (gInfo.patternKey
+          ? metaByColorAndPk.get(`${plainWarna}|${gInfo.patternKey}`)
+          : undefined) ??
+        metaByColor.get(plainWarna);
+      addExtraBucket(extraBuckets, {
+        warna: plainWarna,
+        ukuran: gInfo.ukuran,
+        kodeProduk: labelKode || (meta?.kodeProduk ?? "").trim().toUpperCase(),
+        kategoriSlug: meta?.kategoriSlug ?? "",
+        patternKey: gInfo.patternKey,
+        qty: added.pcs,
+      });
+    }
+  }
+
+  const rollSplit = buildRollSplitPayload({
+    permintaanList,
+    extraBuckets,
+    rawGelaranUtama,
+    rawGelaranPelengkap,
+    rawStepsUtama: primaryBatch.spreadingSteps ?? [],
+    rawStepsPelengkap: complement?.batch.spreadingSteps ?? [],
+    metaByColor,
+  });
+
+  let layoutPelengkap: SavedLayout | null = null;
+  let totalLengthPelengkapCm = 0;
 
   if (complement) {
     const compBatch = complement.batch;
@@ -884,69 +1401,6 @@ export async function packAgentMarker(
     );
 
     totalLengthPelengkapCm = compBatch.result.totalLengthCm;
-    if (complement.totalGelaranPelengkapByColor.length > 0) {
-      totalGelaranPelengkapByColor = complement.totalGelaranPelengkapByColor;
-    }
-
-    // Gabungkan tambahan pcs utuh hasil penggenapan sisa ke cadanganStok
-    if (hasColor && complement.addedWholePcsByColor.length > 0) {
-      const metaByGroup = new Map<
-        string,
-        { kodePola: string; kategoriSlug: string; ukuran: string }
-      >();
-      for (const p of permintaanList) {
-        const sz = p.ukuran.trim().toUpperCase();
-        const pk = getItemPatternKey(p);
-        const grpKey = pk ? `${pk} ${sz}` : sz;
-        if (!metaByGroup.has(grpKey)) {
-          metaByGroup.set(grpKey, {
-            kodePola: p.kodePola,
-            kategoriSlug: p.kategoriSlug,
-            ukuran: sz,
-          });
-        }
-        if (!metaByGroup.has(sz)) {
-          metaByGroup.set(sz, {
-            kodePola: p.kodePola,
-            kategoriSlug: p.kategoriSlug,
-            ukuran: sz,
-          });
-        }
-      }
-
-      for (const added of complement.addedWholePcsByColor) {
-        if (added.pcs <= 0) continue;
-        const mWarna = added.warna.match(/\(([^)]+)\)\s*$/);
-        const plainWarna = mWarna
-          ? mWarna[1].trim().toUpperCase()
-          : added.warna.trim().toUpperCase();
-        const grpUpper = added.groupLabel.trim().toUpperCase();
-        const meta = metaByGroup.get(grpUpper) ?? {
-          kodePola: "",
-          kategoriSlug: "",
-          ukuran: grpUpper,
-        };
-        const existing = cadanganStok.find(
-          (c) =>
-            c.kodePola === meta.kodePola &&
-            c.kategoriSlug === meta.kategoriSlug &&
-            c.ukuran === meta.ukuran &&
-            c.warna === plainWarna,
-        );
-        if (existing) {
-          existing.jumlah += added.pcs;
-        } else {
-          cadanganStok.push({
-            kodePola: meta.kodePola,
-            kategoriSlug: meta.kategoriSlug,
-            ukuran: meta.ukuran,
-            jumlah: added.pcs,
-            warna: plainWarna,
-          });
-        }
-      }
-    }
-
     const compTotalKainMeter = Number(
       (compBatch.totalFabricCm / 100).toFixed(2),
     );
@@ -969,12 +1423,12 @@ export async function packAgentMarker(
       cadanganSet: compBatch.productionReport?.sisaBagian ?? 0,
       targetSummary: `Pelengkap Sisa (+${compBatch.setsPerLayer} pcs utuh)`,
       batchDetail: compBatch.summaryText,
-      ...(totalGelaranPelengkapByColor
-        ? { totalGelaranPerWarna: totalGelaranPelengkapByColor }
+      ...(rollSplit.totalGelaranPelengkap.length > 0
+        ? { totalGelaranPerWarna: rollSplit.totalGelaranPelengkap }
         : {}),
       ...(compBatch.zones ? { zones: compBatch.zones } : {}),
-      ...(compBatch.spreadingSteps
-        ? { spreadingSteps: compBatch.spreadingSteps }
+      ...(rollSplit.spreadingStepsPelengkap.length > 0
+        ? { spreadingSteps: rollSplit.spreadingStepsPelengkap }
         : {}),
       ...(compBatch.productionReport
         ? { productionReport: compBatch.productionReport }
@@ -995,24 +1449,16 @@ export async function packAgentMarker(
     totalItemsPlaced: placedItems.length,
     unplaced: [],
     computeTimeMs: Math.round(performance.now() - started),
-    ...(hasColor
-      ? {
-          totalGelaranByColor,
-          cadanganStok,
-          targetStok,
-        }
-      : {}),
+    totalGelaranByColor: rollSplit.totalGelaranUtama,
+    totalGelaranPelengkapByColor: rollSplit.totalGelaranPelengkap,
+    targetStok: rollSplit.targetStok,
+    stokTambahan: rollSplit.stokTambahan,
+    spreadingStepsUtama: rollSplit.spreadingStepsUtama,
+    spreadingStepsPelengkap: rollSplit.spreadingStepsPelengkap,
+    totalLengthPelengkapCm,
+    layoutPelengkap,
     ...(primaryBatch.efficiencySuggestion
       ? { efficiencySuggestion: primaryBatch.efficiencySuggestion }
-      : {}),
-    ...(layoutPelengkap
-      ? {
-          layoutPelengkap,
-          totalLengthPelengkapCm,
-          ...(totalGelaranPelengkapByColor
-            ? { totalGelaranPelengkapByColor }
-            : {}),
-        }
       : {}),
     layout: {
       design: [],
@@ -1033,10 +1479,12 @@ export async function packAgentMarker(
       cadanganSet: finalCadangan,
       targetSummary: steppedPlan.baseSummaryText,
       batchDetail: primaryBatch.summaryText,
-      ...(hasColor ? { totalGelaranPerWarna: totalGelaranByColor } : {}),
+      ...(rollSplit.totalGelaranUtama.length > 0
+        ? { totalGelaranPerWarna: rollSplit.totalGelaranUtama }
+        : {}),
       ...(primaryBatch.zones ? { zones: primaryBatch.zones } : {}),
-      ...(primaryBatch.spreadingSteps
-        ? { spreadingSteps: primaryBatch.spreadingSteps }
+      ...(rollSplit.spreadingStepsUtama.length > 0
+        ? { spreadingSteps: rollSplit.spreadingStepsUtama }
         : {}),
       ...(prodRep ? { productionReport: prodRep } : {}),
       ...(primaryBatch.efficiencySuggestion

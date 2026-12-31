@@ -220,6 +220,10 @@ export async function packWithSparrow(
         fileName: srcItem.fileName,
         ...(srcItem.idDesignPola ? { idDesignPola: srcItem.idDesignPola } : {}),
         ...(srcItem.partId !== undefined ? { partId: srcItem.partId } : {}),
+        ...(srcItem.partLabel ? { partLabel: srcItem.partLabel } : {}),
+        ...(srcItem.removeSubStaticId !== undefined
+          ? { removeSubStaticId: srcItem.removeSubStaticId }
+          : {}),
         sheetIndex: 0,
         xCm: Number(xCm.toFixed(3)),
         yCm: Number(yCm.toFixed(3)),

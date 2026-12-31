@@ -4,7 +4,12 @@ import { existsSync, promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
 import { decodeQrFromPngBuffer, runQrScript } from '@/lib/cdrQrScript';
-import { importAjtPola, type AjtPolaEntry } from '@/lib/ajtContainerImport';
+import {
+  importAjtPola,
+  importAjtSavedParts,
+  type AjtPolaEntry,
+  type AjtSavedPartEntry,
+} from '@/lib/ajtContainerImport';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,6 +40,109 @@ interface RenderedTarget {
   WidthCm: number;
   HeightCm: number;
   ExportDpi: number;
+}
+
+/**
+ * Mengekstrak daftar partId langsung dari JSON hasil `.agent` (layoutUtama +
+ * layoutPelengkap, atau layout legacy) agar `.print` bisa melewati scan QR
+ * seluruh ukuran dan langsung merender / membaca cache partId yang dibutuhkan.
+ */
+function collectSavedPartEntries(rawBody: unknown): AjtSavedPartEntry[] {
+  const out: AjtSavedPartEntry[] = [];
+
+  const extractFromLayoutObj = (layoutObj: Record<string, unknown>) => {
+    const designs = Array.isArray(layoutObj.design) ? layoutObj.design : [];
+    const placed = Array.isArray(layoutObj.placedItems) ? layoutObj.placedItems : [];
+    if (designs.length === 0 || placed.length === 0) return;
+
+    const designById = new Map<string, { link: string; kodeDesign: string }>();
+    for (const d of designs) {
+      if (!d || typeof d !== 'object') continue;
+      const rec = d as Record<string, unknown>;
+      const id = typeof rec.idDesignPola === 'string' ? rec.idDesignPola.trim() : '';
+      const link = typeof rec.linkDesign === 'string' ? rec.linkDesign.trim() : '';
+      const kodeDesign =
+        typeof rec.kodePola === 'string'
+          ? rec.kodePola.trim()
+          : typeof rec.kodeDesign === 'string'
+            ? rec.kodeDesign.trim()
+            : '';
+      if (id && link) designById.set(id, { link, kodeDesign });
+    }
+    if (designById.size === 0) return;
+
+    for (const item of placed) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const partId = Number(rec.partId);
+      if (!Number.isFinite(partId) || partId <= 0) continue;
+      const id = typeof rec.idDesignPola === 'string' ? rec.idDesignPola.trim() : '';
+      const directLink = typeof rec.linkDesign === 'string' ? rec.linkDesign.trim() : '';
+      const ref = designById.get(id);
+      const linkDesign = directLink || ref?.link || '';
+      if (!linkDesign) continue;
+
+      const fileName =
+        typeof rec.fileName === 'string' && rec.fileName.trim()
+          ? rec.fileName.trim()
+          : `part_${partId}.png`;
+      const partLabel =
+        typeof rec.partLabel === 'string' && rec.partLabel.trim()
+          ? rec.partLabel.trim()
+          : undefined;
+      const removeSubStaticId =
+        rec.removeSubStaticId !== undefined && Number.isFinite(Number(rec.removeSubStaticId))
+          ? Number(rec.removeSubStaticId)
+          : undefined;
+
+      out.push({
+        linkDesign,
+        kodeDesign: ref?.kodeDesign ?? '',
+        partId,
+        fileName,
+        ...(partLabel ? { partLabel } : {}),
+        ...(removeSubStaticId !== undefined ? { removeSubStaticId } : {}),
+      });
+    }
+  };
+
+  const visit = (value: unknown) => {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      for (const el of value) visit(el);
+      return;
+    }
+    const obj = value as Record<string, unknown>;
+    if (Array.isArray(obj.design) && Array.isArray(obj.placedItems)) {
+      extractFromLayoutObj(obj);
+      return;
+    }
+    if (obj.layout && typeof obj.layout === 'object') {
+      const layObj = obj.layout as Record<string, unknown>;
+      if (layObj.layoutUtama && typeof layObj.layoutUtama === 'object') {
+        extractFromLayoutObj(layObj.layoutUtama as Record<string, unknown>);
+      } else {
+        extractFromLayoutObj(layObj);
+      }
+      if (layObj.layoutPelengkap && typeof layObj.layoutPelengkap === 'object') {
+        extractFromLayoutObj(layObj.layoutPelengkap as Record<string, unknown>);
+      }
+      if (out.length > 0) return;
+    }
+    if (obj.layoutUtama && typeof obj.layoutUtama === 'object') {
+      extractFromLayoutObj(obj.layoutUtama as Record<string, unknown>);
+    }
+    if (obj.layoutPelengkap && typeof obj.layoutPelengkap === 'object') {
+      extractFromLayoutObj(obj.layoutPelengkap as Record<string, unknown>);
+    }
+    if (out.length > 0) return;
+    if (Array.isArray(obj.orders)) {
+      for (const order of obj.orders) visit(order);
+    }
+  };
+
+  visit(rawBody);
+  return out;
 }
 
 /**
@@ -127,7 +235,20 @@ function collectPolaEntries(rawBody: unknown): AjtPolaEntry[] {
       return;
     }
     if (obj.layout && typeof obj.layout === 'object') {
-      out.push(...derivePolaFromLayout(obj.layout as Record<string, unknown>));
+      const layObj = obj.layout as Record<string, unknown>;
+      if (layObj.layoutUtama && typeof layObj.layoutUtama === 'object') {
+        out.push(
+          ...derivePolaFromLayout(layObj.layoutUtama as Record<string, unknown>)
+        );
+      } else {
+        out.push(...derivePolaFromLayout(layObj));
+      }
+      if (out.length > 0) return;
+    }
+    if (obj.layoutUtama && typeof obj.layoutUtama === 'object') {
+      out.push(
+        ...derivePolaFromLayout(obj.layoutUtama as Record<string, unknown>)
+      );
       if (out.length > 0) return;
     }
     if (Array.isArray(obj.orders)) {
@@ -160,6 +281,26 @@ export async function POST(request: NextRequest) {
     const cdrCacheDir = path.join(os.tmpdir(), 'gangsheet-cdr-cache');
     await fs.mkdir(cdrCacheDir, { recursive: true });
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gangsheet-json-cdr-'));
+
+    // Jalur cepat: JSON hasil `.agent` yang sudah menyertakan `partId` pada placedItems
+    // (skip scan 60+ QR di CorelDRAW, langsung render / baca cache partId yang dibutuhkan)
+    const savedPartEntries = collectSavedPartEntries(body);
+    if (savedPartEntries.length > 0) {
+      try {
+        const { items, unmatched } = await importAjtSavedParts({
+          entries: savedPartEntries,
+          cdrCacheDir,
+          tempDir,
+        });
+        if (items.length > 0) {
+          return NextResponse.json({ ok: true, items, unmatched });
+        }
+      } catch (savedErr) {
+        const message =
+          savedErr instanceof Error ? savedErr.message : 'Gagal merender bagian pola AJT.';
+        return NextResponse.json({ error: message }, { status: 500 });
+      }
+    }
 
     // Jalur baru: JSON AJT (`pola` + `ukuran`) pada master bergrup-QR
     const polaEntries = collectPolaEntries(body);

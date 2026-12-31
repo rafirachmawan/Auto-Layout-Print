@@ -414,6 +414,9 @@ export async function planMarkerLayers(
     );
 
     let chosenFinishK = 1;
+    let finalFinishMap = makeKMap(1);
+    let stacks = Math.max(1, activeGcd);
+
     if (inRangeFinish.length > 0) {
       inRangeFinish.sort((a, b) => {
         const extraA = Math.ceil(activeGcd / a[0]) * a[0] - activeGcd;
@@ -425,6 +428,8 @@ export async function planMarkerLayers(
         );
       });
       chosenFinishK = inRangeFinish[0][0];
+      finalFinishMap = makeKMap(chosenFinishK);
+      stacks = Math.max(1, Math.ceil(activeGcd / chosenFinishK));
     } else {
       const underMax = validFinish.filter(
         ([, r]) => r.totalLengthCm <= maxLengthCm,
@@ -432,16 +437,132 @@ export async function planMarkerLayers(
       if (underMax.length > 0) {
         underMax.sort((a, b) => b[1].totalLengthCm - a[1].totalLengthCm);
         chosenFinishK = underMax[0][0];
-      } else if (validFinish.length > 0) {
-        validFinish.sort((a, b) => a[1].totalLengthCm - b[1].totalLengthCm);
-        chosenFinishK = validFinish[0][0];
+        finalFinishMap = makeKMap(chosenFinishK);
+        stacks = Math.max(1, Math.ceil(activeGcd / chosenFinishK));
+      } else {
+        // 1 unit rasio FPB > maxLengthCm: skalakan proporsional per ukuran agar masuk 500–600 cm lalu tumpuk ke atas
+        const sizeGroups = new Map<
+          string,
+          { itemIds: string[]; demand: number; areaPerSet: number }
+        >();
+        for (const it of enabledItems) {
+          const gKey = `${it.patternKey || ""}|${(it.sizeGroup || it.fileName.match(/^([A-Za-z0-9]+)_bagian\d+/i)?.[1] || it.id).trim().toUpperCase()}`;
+          const dem = patternDemandById.get(it.id) ?? 1;
+          const existing = sizeGroups.get(gKey);
+          if (existing) {
+            existing.itemIds.push(it.id);
+            existing.demand = Math.max(existing.demand, dem);
+            existing.areaPerSet += it.targetCm.w * it.targetCm.h;
+          } else {
+            sizeGroups.set(gKey, {
+              itemIds: [it.id],
+              demand: dem,
+              areaPerSet: it.targetCm.w * it.targetCm.h,
+            });
+          }
+        }
+        const groups = Array.from(sizeGroups.values());
+        const minTotalSets = groups.length;
+        const maxTotalSets = groups.reduce((s, g) => s + g.demand, 0);
+        const avgSetArea =
+          groups.reduce((s, g) => s + g.areaPerSet, 0) / Math.max(1, groups.length);
+        const estSets = Math.max(
+          minTotalSets,
+          Math.min(
+            maxTotalSets,
+            Math.round((printableW * targetMidCm * 0.9) / Math.max(1, avgSetArea)),
+          ),
+        );
+
+        const buildProportionalMap = (totalSets: number) => {
+          const qByGroup = groups.map(() => 1);
+          let rem = Math.max(0, totalSets - groups.length);
+          while (rem > 0) {
+            let bestIdx = -1;
+            let bestScore = -1;
+            for (let i = 0; i < groups.length; i++) {
+              if (qByGroup[i] >= groups[i].demand) continue;
+              const score = groups[i].demand / qByGroup[i];
+              if (score > bestScore) {
+                bestScore = score;
+                bestIdx = i;
+              }
+            }
+            if (bestIdx < 0) break;
+            qByGroup[bestIdx] += 1;
+            rem -= 1;
+          }
+          const m = new Map<string, number>();
+          let sReq = 1;
+          for (let i = 0; i < groups.length; i++) {
+            const q = qByGroup[i];
+            sReq = Math.max(sReq, Math.ceil(groups[i].demand / q));
+            for (const id of groups[i].itemIds) m.set(id, q);
+          }
+          return { map: m, s: sReq };
+        };
+
+        const scaledTried = new Set<number>();
+        let bestInRange: { map: Map<string, number>; s: number; len: number } | null = null;
+        let bestUnder: { map: Map<string, number>; s: number; len: number } | null = null;
+        let bestAny: { map: Map<string, number>; s: number; len: number } | null = null;
+
+        let curSets = estSets;
+        for (let step = 0; step < 5; step++) {
+          const clampedSets = Math.max(minTotalSets, Math.min(maxTotalSets, curSets));
+          if (scaledTried.has(clampedSets)) break;
+          scaledTried.add(clampedSets);
+          onProgress?.(
+            `Kain Finish: menyesuaikan ${clampedSets} set/lapis agar pas ${Math.round(minLengthCm)}–${Math.round(maxLengthCm)} cm...`,
+          );
+          const cand = buildProportionalMap(clampedSets);
+          const r = await packByItemQty(
+            enabledItems,
+            cand.map,
+            config,
+            5,
+            undefined,
+            "free",
+          );
+          if (r.unplacedItemIds.length === 0 && r.totalLengthCm > 0) {
+            const rec = { map: cand.map, s: cand.s, len: r.totalLengthCm };
+            if (!bestAny || rec.len < bestAny.len) bestAny = rec;
+            if (rec.len >= minLengthCm && rec.len <= maxLengthCm) {
+              bestInRange = rec;
+              break;
+            }
+            if (rec.len <= maxLengthCm) {
+              if (!bestUnder || rec.len > bestUnder.len) bestUnder = rec;
+              if (clampedSets >= maxTotalSets) break;
+              curSets = clampedSets + 1;
+            } else {
+              if (clampedSets <= minTotalSets) break;
+              curSets = Math.max(
+                minTotalSets,
+                Math.min(
+                  clampedSets - 1,
+                  Math.floor((maxLengthCm / rec.len) * clampedSets),
+                ),
+              );
+            }
+          } else {
+            if (clampedSets <= minTotalSets) break;
+            curSets = clampedSets - 1;
+          }
+        }
+
+        const picked = bestInRange ?? bestUnder ?? bestAny;
+        if (picked) {
+          finalFinishMap = picked.map;
+          stacks = picked.s;
+          chosenFinishK = Array.from(picked.map.values()).reduce((a, b) => Math.min(a, b), 1);
+        }
       }
     }
 
     onProgress?.(
-      `Kain Finish: menyusun final optimal ${chosenFinishK} set/lapis (rotasi bebas)...`,
+      `Kain Finish: menyusun final optimal (${stacks} lapis, rotasi bebas)...`,
     );
-    const finalFinishMap = makeKMap(chosenFinishK);
     const finalFinishRes = await packByItemQty(
       enabledItems,
       finalFinishMap,
@@ -451,7 +572,6 @@ export async function planMarkerLayers(
       "free",
     );
 
-    const stacks = Math.max(1, Math.ceil(activeGcd / chosenFinishK));
     const producedSets = stacks * chosenFinishK;
     const extraSets = Math.max(0, producedSets - activeGcd);
     const extraNote =
@@ -468,6 +588,7 @@ export async function planMarkerLayers(
       ? `${targetSetGcdFinish} set (${totalOrderPartsFinish} bagian)`
       : `${totalOrderPartsFinish} bagian total`;
 
+    const finishLenStr = finalFinishRes.totalLengthCm.toFixed(1);
     const finishBatch: MarkerBatch = {
       batchIndex: 0,
       stacks,
@@ -479,6 +600,9 @@ export async function planMarkerLayers(
       ),
       summaryText: `${summarizeLayerQty(enabledItems, finalFinishMap, false)}${extraNote}`,
       splitItems: [],
+      spreadingSteps: [
+        `1. Gelar ${stacks} glr × ${finishLenStr} cm (0.0–${finishLenStr} cm · Full)`,
+      ],
       result: finalFinishRes,
     };
 

@@ -24,7 +24,13 @@ export interface AjtPolaEntry {
 
 export interface TotalGelaranByColor {
   warna: string;
+  kainKe: number;
   jumlahGelaran: number;
+}
+
+export interface TotalGelaranPayload {
+  totalGelaranUtama: TotalGelaranByColor[];
+  totalGelaranPelengkap: TotalGelaranByColor[];
 }
 
 export interface CadanganStokEntry {
@@ -40,8 +46,30 @@ export interface TargetStokEntry {
   kodeProduk: string;
   kategoriSlug: string;
   warna: string;
+  kainKe: number;
   ukuran: string;
   jumlah: number;
+  jumlahTambahan: number;
+}
+
+export interface StokTambahanEntry {
+  kodeProduk: string;
+  kategoriSlug: string;
+  warna: string;
+  kainKe: number;
+  ukuran: string;
+  jumlah: number;
+  jumlahTambahan: number;
+}
+
+export interface SpreadingStepsPayload {
+  spreadingStepsUtama: string[];
+  spreadingStepsPelengkap: string[];
+}
+
+export interface LayoutPairPayload {
+  layoutUtama: SavedLayout;
+  layoutPelengkap: SavedLayout | null;
 }
 
 /**
@@ -241,12 +269,14 @@ export interface PackOutcome {
   computeTimeMs: number;
   layout: SavedLayout;
   /** Kanvas terpisah untuk melengkapi sisa bagian lepas dari Kanvas Utama (hanya ada jika ada sisa) */
-  layoutPelengkap?: SavedLayout;
+  layoutPelengkap?: SavedLayout | null;
   totalLengthPelengkapCm?: number;
   totalGelaranPelengkapByColor?: TotalGelaranByColor[];
   /** Rincian khusus Mode Pola Potong multi-warna untuk dikirim di level atas job:status BE AJT */
   totalGelaranByColor?: TotalGelaranByColor[];
-  cadanganStok?: CadanganStokEntry[];
+  stokTambahan?: StokTambahanEntry[];
   targetStok?: TargetStokEntry[];
+  spreadingStepsUtama?: string[];
+  spreadingStepsPelengkap?: string[];
   efficiencySuggestion?: EfficiencySuggestion;
 }

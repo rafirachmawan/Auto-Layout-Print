@@ -30,16 +30,15 @@ async function main(): Promise<void> {
     const bePayload: Record<string, unknown> = {
       idPermintaanPola: result.idPermintaanPola,
       panjang: result.totalLengthCm,
+      panjangPelengkap: result.panjangPelengkap,
+      totalGelaran: result.totalGelaran,
+      targetStok: result.targetStok,
+      stokTambahan: result.stokTambahan,
     };
-    if (result.totalGelaran) bePayload.totalGelaran = result.totalGelaran;
-    if (result.cadanganStok) bePayload.cadanganStok = result.cadanganStok;
-    if (result.targetStok) bePayload.targetStok = result.targetStok;
     if (result.efficiencySuggestion) {
       bePayload.efficiencySuggestion = result.efficiencySuggestion;
     }
-    if (result.spreadingSteps) {
-      bePayload.spreadingSteps = result.spreadingSteps;
-    }
+    bePayload.spreadingSteps = result.spreadingSteps;
     bePayload.layout = result.layout;
 
     log.info("Payload ke BE AJT (job:status)", bePayload);

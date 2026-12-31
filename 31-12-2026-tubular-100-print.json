@@ -1,0 +1,908 @@
+{
+  "ok": true,
+  "idPermintaanPola": "31122026-tub-4000-8000-000000000001",
+  "totalLengthCm": 536.6,
+  "totalLengthExactCm": 536.58,
+  "panjangPelengkap": 27,
+  "rollWidthCm": 112,
+  "totalPieces": 27,
+  "computeTimeMs": 18358,
+  "totalGelaran": {
+    "totalGelaranUtama": [
+      {
+        "warna": "PUTIH",
+        "kainKe": 1,
+        "jumlahGelaran": 16
+      },
+      {
+        "warna": "BIRU",
+        "kainKe": 1,
+        "jumlahGelaran": 14
+      },
+      {
+        "warna": "BIRU",
+        "kainKe": 2,
+        "jumlahGelaran": 4
+      },
+      {
+        "warna": "HITAM",
+        "kainKe": 1,
+        "jumlahGelaran": 12
+      }
+    ],
+    "totalGelaranPelengkap": [
+      {
+        "warna": "BIRU",
+        "kainKe": 2,
+        "jumlahGelaran": 1
+      }
+    ]
+  },
+  "targetStok": [
+    {
+      "idPermintaan": "31122026-1001-4000-8000-000000000001",
+      "kodeProduk": "LSP",
+      "kategoriSlug": "longsleeve",
+      "warna": "PUTIH",
+      "kainKe": 1,
+      "ukuran": "L",
+      "jumlah": 40,
+      "jumlahTambahan": 0
+    },
+    {
+      "idPermintaan": "31122026-1002-4000-8000-000000000002",
+      "kodeProduk": "LSP",
+      "kategoriSlug": "longsleeve",
+      "warna": "PUTIH",
+      "kainKe": 1,
+      "ukuran": "XL",
+      "jumlah": 80,
+      "jumlahTambahan": 0
+    },
+    {
+      "idPermintaan": "31122026-1003-4000-8000-000000000003",
+      "kodeProduk": "LSB",
+      "kategoriSlug": "longsleeve",
+      "warna": "BIRU",
+      "kainKe": 1,
+      "ukuran": "L",
+      "jumlah": 60,
+      "jumlahTambahan": 0
+    },
+    {
+      "idPermintaan": "31122026-1004-4000-8000-000000000004",
+      "kodeProduk": "LSB",
+      "kategoriSlug": "longsleeve",
+      "warna": "BIRU",
+      "kainKe": 1,
+      "ukuran": "XL",
+      "jumlah": 60,
+      "jumlahTambahan": 0
+    },
+    {
+      "idPermintaan": "31122026-1004-4000-8000-000000000004",
+      "kodeProduk": "LSB",
+      "kategoriSlug": "longsleeve",
+      "warna": "BIRU",
+      "kainKe": 2,
+      "ukuran": "XL",
+      "jumlah": 30,
+      "jumlahTambahan": 2
+    },
+    {
+      "idPermintaan": "31122026-1005-4000-8000-000000000005",
+      "kodeProduk": "LSH",
+      "kategoriSlug": "longsleeve",
+      "warna": "HITAM",
+      "kainKe": 1,
+      "ukuran": "XL",
+      "jumlah": 60,
+      "jumlahTambahan": 0
+    }
+  ],
+  "stokTambahan": [],
+  "spreadingSteps": {
+    "spreadingStepsUtama": [
+      "1. [LSP (PUTIH) ke-1] Bawah: Gelar 8 glr × 536.6 cm (0.0–536.6 cm · Zona 1–5)",
+      "2. [LSB (BIRU) ke-1] Bawah: Gelar 9 glr × 536.6 cm (0.0–536.6 cm · Zona 1–5)",
+      "3. [LSB (BIRU) ke-2] Bawah: Gelar 2 glr × 536.6 cm (0.0–536.6 cm · Zona 1–5)",
+      "4. [LSP (PUTIH) ke-1] Tengah: +2 glr × 488.1 cm (0.0–488.1 cm · Zona 1–4)",
+      "5. [LSH (HITAM) ke-1] Bawah: Gelar 7 glr × 344.5 cm (0.0–344.5 cm · Zona 1–3)",
+      "6. [LSH (HITAM) ke-1] Tengah: +1 glr × 196.5 cm (0.0–196.5 cm · Zona 1–2)",
+      "7. [LSB (BIRU) ke-1] Tengah: +1 glr × 196.5 cm (0.0–196.5 cm · Zona 1–2)",
+      "8. [LSH (HITAM) ke-1] Atas: +4 glr × 48.5 cm (0.0–48.5 cm · Zona 1)",
+      "9. [LSP (PUTIH) ke-1] Atas: +6 glr × 48.5 cm (0.0–48.5 cm · Zona 1)",
+      "10. [LSB (BIRU) ke-1] Tengah: +5 glr × 48.5 cm (0.0–48.5 cm · Zona 1)",
+      "11. [LSB (BIRU) ke-2] Tengah: +1 glr × 48.5 cm (0.0–48.5 cm · Zona 1)",
+      "12. [LSB (BIRU) ke-1] Tengah: +1 glr × 192.1 cm (344.5–536.6 cm · Zona 4–5)",
+      "13. [LSB (BIRU) ke-1] Atas: +2 glr × 143.6 cm (344.5–488.1 cm · Zona 4)",
+      "14. [LSB (BIRU) ke-2] Atas: +1 glr × 143.6 cm (344.5–488.1 cm · Zona 4)"
+    ],
+    "spreadingStepsPelengkap": [
+      "1. [LSB (BIRU) ke-2] Gelar 1 glr × 27.0 cm (0.0–27.0 cm · Zona 1)"
+    ]
+  },
+  "layout": {
+    "layoutUtama": {
+      "design": [
+        {
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "kodePola": "POLA-LONGSLEEVE",
+          "linkDesign": "https://s3.alamjaya.tech/design-cdr/a7ce20b1-0c0e-4985-8f09-5a42724f9240-POLA_KAOS_JADI_FIX_1.cdr"
+        }
+      ],
+      "rollWidthCm": 112,
+      "sideMarginCm": 0,
+      "topBottomMarginCm": 0,
+      "gapCm": 0,
+      "allowRotation": false,
+      "totalLengthCm": 536.58,
+      "totalItemsPlaced": 27,
+      "placedItems": [
+        {
+          "fileName": "XL_bagian2.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 711,
+          "partLabel": "LENGAN KIRI",
+          "removeSubStaticId": 783,
+          "sheetIndex": 0,
+          "xCm": 0,
+          "yCm": 0,
+          "wCm": 21.5,
+          "hCm": 26.99,
+          "rotated": false,
+          "rotationDeg": 0,
+          "clipHalf": "right"
+        },
+        {
+          "fileName": "XL_bagian2.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 711,
+          "partLabel": "LENGAN KIRI",
+          "removeSubStaticId": 783,
+          "sheetIndex": 0,
+          "xCm": 21.5,
+          "yCm": 0,
+          "wCm": 43,
+          "hCm": 26.99,
+          "rotated": false,
+          "rotationDeg": 0
+        },
+        {
+          "fileName": "XL_bagian2.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 711,
+          "partLabel": "LENGAN KIRI",
+          "removeSubStaticId": 783,
+          "sheetIndex": 0,
+          "xCm": 64.5,
+          "yCm": 0,
+          "wCm": 43,
+          "hCm": 26.99,
+          "rotated": false,
+          "rotationDeg": 0
+        },
+        {
+          "fileName": "XL_bagian2.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 711,
+          "partLabel": "LENGAN KIRI",
+          "removeSubStaticId": 783,
+          "sheetIndex": 0,
+          "xCm": 90.5,
+          "yCm": 17.25,
+          "wCm": 21.5,
+          "hCm": 26.99,
+          "rotated": false,
+          "rotationDeg": 180,
+          "clipHalf": "right"
+        },
+        {
+          "fileName": "XL_bagian3.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 710,
+          "partLabel": "LENGAN KANAN",
+          "removeSubStaticId": 784,
+          "sheetIndex": 0,
+          "xCm": 0,
+          "yCm": 21.5,
+          "wCm": 43,
+          "hCm": 26.99,
+          "rotated": false,
+          "rotationDeg": 0
+        },
+        {
+          "fileName": "XL_bagian3.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 710,
+          "partLabel": "LENGAN KANAN",
+          "removeSubStaticId": 784,
+          "sheetIndex": 0,
+          "xCm": 43,
+          "yCm": 21.5,
+          "wCm": 43,
+          "hCm": 26.99,
+          "rotated": false,
+          "rotationDeg": 0
+        },
+        {
+          "fileName": "XL_bagian4.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 707,
+          "partLabel": "BELAKANG",
+          "removeSubStaticId": 786,
+          "sheetIndex": 0,
+          "xCm": 0,
+          "yCm": 48.49,
+          "wCm": 56,
+          "hCm": 75.02,
+          "rotated": false,
+          "rotationDeg": 180
+        },
+        {
+          "fileName": "XL_bagian4.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 707,
+          "partLabel": "BELAKANG",
+          "removeSubStaticId": 786,
+          "sheetIndex": 0,
+          "xCm": 56,
+          "yCm": 48.49,
+          "wCm": 56,
+          "hCm": 75.02,
+          "rotated": false,
+          "rotationDeg": 180
+        },
+        {
+          "fileName": "XL_bagian1.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 808,
+          "partLabel": "DEPAN",
+          "removeSubStaticId": 785,
+          "sheetIndex": 0,
+          "xCm": 0,
+          "yCm": 121.49,
+          "wCm": 27.853,
+          "hCm": 75.02,
+          "rotated": false,
+          "rotationDeg": 180,
+          "clipHalf": "left"
+        },
+        {
+          "fileName": "XL_bagian1.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 808,
+          "partLabel": "DEPAN",
+          "removeSubStaticId": 785,
+          "sheetIndex": 0,
+          "xCm": 83.75,
+          "yCm": 121.49,
+          "wCm": 28.147,
+          "hCm": 75.02,
+          "rotated": false,
+          "rotationDeg": 180,
+          "clipHalf": "right"
+        },
+        {
+          "fileName": "XL_bagian1.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 808,
+          "partLabel": "DEPAN",
+          "removeSubStaticId": 785,
+          "sheetIndex": 0,
+          "xCm": 27.75,
+          "yCm": 121.49,
+          "wCm": 56,
+          "hCm": 75.02,
+          "rotated": false,
+          "rotationDeg": 180
+        },
+        {
+          "fileName": "XL_bagian4.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 707,
+          "partLabel": "BELAKANG",
+          "removeSubStaticId": 786,
+          "sheetIndex": 0,
+          "xCm": 0,
+          "yCm": 196.51,
+          "wCm": 56,
+          "hCm": 75.02,
+          "rotated": false,
+          "rotationDeg": 180
+        },
+        {
+          "fileName": "XL_bagian4.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 707,
+          "partLabel": "BELAKANG",
+          "removeSubStaticId": 786,
+          "sheetIndex": 0,
+          "xCm": 56,
+          "yCm": 196.51,
+          "wCm": 56,
+          "hCm": 75.02,
+          "rotated": false,
+          "rotationDeg": 180
+        },
+        {
+          "fileName": "XL_bagian1.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 808,
+          "partLabel": "DEPAN",
+          "removeSubStaticId": 785,
+          "sheetIndex": 0,
+          "xCm": 0,
+          "yCm": 269.51,
+          "wCm": 27.853,
+          "hCm": 75.02,
+          "rotated": false,
+          "rotationDeg": 180,
+          "clipHalf": "left"
+        },
+        {
+          "fileName": "XL_bagian1.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 808,
+          "partLabel": "DEPAN",
+          "removeSubStaticId": 785,
+          "sheetIndex": 0,
+          "xCm": 83.75,
+          "yCm": 269.51,
+          "wCm": 28.147,
+          "hCm": 75.02,
+          "rotated": false,
+          "rotationDeg": 180,
+          "clipHalf": "right"
+        },
+        {
+          "fileName": "XL_bagian1.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 808,
+          "partLabel": "DEPAN",
+          "removeSubStaticId": 785,
+          "sheetIndex": 0,
+          "xCm": 27.75,
+          "yCm": 269.51,
+          "wCm": 56,
+          "hCm": 75.02,
+          "rotated": false,
+          "rotationDeg": 180
+        },
+        {
+          "fileName": "L_bagian4.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 702,
+          "partLabel": "BELAKANG",
+          "removeSubStaticId": 790,
+          "sheetIndex": 0,
+          "xCm": 0,
+          "yCm": 344.53,
+          "wCm": 54,
+          "hCm": 72.98,
+          "rotated": false,
+          "rotationDeg": 0
+        },
+        {
+          "fileName": "L_bagian4.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 702,
+          "partLabel": "BELAKANG",
+          "removeSubStaticId": 790,
+          "sheetIndex": 0,
+          "xCm": 54,
+          "yCm": 344.53,
+          "wCm": 54,
+          "hCm": 72.98,
+          "rotated": false,
+          "rotationDeg": 0
+        },
+        {
+          "fileName": "L_bagian3.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 703,
+          "partLabel": "DEPAN",
+          "removeSubStaticId": 789,
+          "sheetIndex": 0,
+          "xCm": 0,
+          "yCm": 415.28,
+          "wCm": 27,
+          "hCm": 72.81,
+          "rotated": false,
+          "rotationDeg": 0,
+          "clipHalf": "right"
+        },
+        {
+          "fileName": "L_bagian3.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 703,
+          "partLabel": "DEPAN",
+          "removeSubStaticId": 789,
+          "sheetIndex": 0,
+          "xCm": 85,
+          "yCm": 414.28,
+          "wCm": 27,
+          "hCm": 72.81,
+          "rotated": false,
+          "rotationDeg": 0,
+          "clipHalf": "left"
+        },
+        {
+          "fileName": "L_bagian3.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 703,
+          "partLabel": "DEPAN",
+          "removeSubStaticId": 789,
+          "sheetIndex": 0,
+          "xCm": 27,
+          "yCm": 415.28,
+          "wCm": 54,
+          "hCm": 72.81,
+          "rotated": false,
+          "rotationDeg": 0
+        },
+        {
+          "fileName": "L_bagian1.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 705,
+          "partLabel": "LENGAN KIRI",
+          "removeSubStaticId": 787,
+          "sheetIndex": 0,
+          "xCm": 0,
+          "yCm": 488.09,
+          "wCm": 21.5,
+          "hCm": 26.99,
+          "rotated": false,
+          "rotationDeg": 180,
+          "clipHalf": "left"
+        },
+        {
+          "fileName": "L_bagian1.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 705,
+          "partLabel": "LENGAN KIRI",
+          "removeSubStaticId": 787,
+          "sheetIndex": 0,
+          "xCm": 21.5,
+          "yCm": 488.09,
+          "wCm": 43,
+          "hCm": 26.99,
+          "rotated": false,
+          "rotationDeg": 180
+        },
+        {
+          "fileName": "L_bagian1.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 705,
+          "partLabel": "LENGAN KIRI",
+          "removeSubStaticId": 787,
+          "sheetIndex": 0,
+          "xCm": 64.5,
+          "yCm": 488.09,
+          "wCm": 43,
+          "hCm": 26.99,
+          "rotated": false,
+          "rotationDeg": 180
+        },
+        {
+          "fileName": "L_bagian1.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 705,
+          "partLabel": "LENGAN KIRI",
+          "removeSubStaticId": 787,
+          "sheetIndex": 0,
+          "xCm": 90.5,
+          "yCm": 505.84,
+          "wCm": 21.5,
+          "hCm": 26.99,
+          "rotated": false,
+          "rotationDeg": 0,
+          "clipHalf": "left"
+        },
+        {
+          "fileName": "L_bagian2.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 704,
+          "partLabel": "LENGAN KANAN",
+          "removeSubStaticId": 788,
+          "sheetIndex": 0,
+          "xCm": 0,
+          "yCm": 509.59,
+          "wCm": 43,
+          "hCm": 26.99,
+          "rotated": false,
+          "rotationDeg": 0
+        },
+        {
+          "fileName": "L_bagian2.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 704,
+          "partLabel": "LENGAN KANAN",
+          "removeSubStaticId": 788,
+          "sheetIndex": 0,
+          "xCm": 43,
+          "yCm": 509.59,
+          "wCm": 43,
+          "hCm": 26.99,
+          "rotated": false,
+          "rotationDeg": 0
+        }
+      ],
+      "isTurbular": true,
+      "efficiencyPercent": 100,
+      "totalGelaran": 46,
+      "totalLapis": 92,
+      "totalKainMeter": 153.75,
+      "hasilSet": 330,
+      "cadanganSet": 4,
+      "targetSummary": "Gelar Bertingkat · 1320 bagian total",
+      "batchDetail": "5 Zona Bertingkat (maks 46 gelaran / 92 lapis) · Total kain 153.75 m",
+      "totalGelaranPerWarna": [
+        {
+          "warna": "PUTIH",
+          "kainKe": 1,
+          "jumlahGelaran": 16
+        },
+        {
+          "warna": "BIRU",
+          "kainKe": 1,
+          "jumlahGelaran": 14
+        },
+        {
+          "warna": "BIRU",
+          "kainKe": 2,
+          "jumlahGelaran": 4
+        },
+        {
+          "warna": "HITAM",
+          "kainKe": 1,
+          "jumlahGelaran": 12
+        }
+      ],
+      "zones": [
+        {
+          "zoneIndex": 1,
+          "label": "Lengan XL",
+          "category": "sleeve",
+          "yStartCm": 0,
+          "yEndCm": 48.49,
+          "lengthCm": 48.49,
+          "stacks": 46,
+          "fabricLayers": 92,
+          "efficiencyPercent": 100,
+          "zoneFabricCm": 2230.54,
+          "detailText": "LSP (PUTIH) 16 glr + LSB (BIRU) 18 glr + LSH (HITAM) 12 glr (92 lapis)",
+          "colorStacks": [
+            {
+              "warna": "LSP (PUTIH)",
+              "stacks": 16,
+              "fabricLayers": 32
+            },
+            {
+              "warna": "LSB (BIRU)",
+              "stacks": 18,
+              "fabricLayers": 36
+            },
+            {
+              "warna": "LSH (HITAM)",
+              "stacks": 12,
+              "fabricLayers": 24
+            }
+          ]
+        },
+        {
+          "zoneIndex": 2,
+          "label": "Badan XL",
+          "category": "body",
+          "yStartCm": 48.49,
+          "yEndCm": 196.51,
+          "lengthCm": 148.02,
+          "stacks": 30,
+          "fabricLayers": 60,
+          "efficiencyPercent": 100,
+          "zoneFabricCm": 4440.6,
+          "detailText": "LSP (PUTIH) 10 glr + LSB (BIRU) 12 glr + LSH (HITAM) 8 glr (60 lapis)",
+          "colorStacks": [
+            {
+              "warna": "LSP (PUTIH)",
+              "stacks": 10,
+              "fabricLayers": 20
+            },
+            {
+              "warna": "LSB (BIRU)",
+              "stacks": 12,
+              "fabricLayers": 24
+            },
+            {
+              "warna": "LSH (HITAM)",
+              "stacks": 8,
+              "fabricLayers": 16
+            }
+          ]
+        },
+        {
+          "zoneIndex": 3,
+          "label": "Badan XL",
+          "category": "body",
+          "yStartCm": 196.51,
+          "yEndCm": 344.53,
+          "lengthCm": 148.02,
+          "stacks": 28,
+          "fabricLayers": 56,
+          "efficiencyPercent": 100,
+          "zoneFabricCm": 4144.56,
+          "detailText": "LSP (PUTIH) 10 glr + LSB (BIRU) 11 glr + LSH (HITAM) 7 glr (56 lapis)",
+          "colorStacks": [
+            {
+              "warna": "LSP (PUTIH)",
+              "stacks": 10,
+              "fabricLayers": 20
+            },
+            {
+              "warna": "LSB (BIRU)",
+              "stacks": 11,
+              "fabricLayers": 22
+            },
+            {
+              "warna": "LSH (HITAM)",
+              "stacks": 7,
+              "fabricLayers": 14
+            }
+          ]
+        },
+        {
+          "zoneIndex": 4,
+          "label": "Badan L",
+          "category": "body",
+          "yStartCm": 344.53,
+          "yEndCm": 488.09,
+          "lengthCm": 143.56,
+          "stacks": 25,
+          "fabricLayers": 50,
+          "efficiencyPercent": 97.9,
+          "zoneFabricCm": 3589,
+          "detailText": "LSP (PUTIH) 10 glr + LSB (BIRU) 15 glr (50 lapis)",
+          "colorStacks": [
+            {
+              "warna": "LSP (PUTIH)",
+              "stacks": 10,
+              "fabricLayers": 20
+            },
+            {
+              "warna": "LSB (BIRU)",
+              "stacks": 15,
+              "fabricLayers": 30
+            }
+          ]
+        },
+        {
+          "zoneIndex": 5,
+          "label": "Lengan L",
+          "category": "sleeve",
+          "yStartCm": 488.09,
+          "yEndCm": 536.58,
+          "lengthCm": 48.49,
+          "stacks": 20,
+          "fabricLayers": 40,
+          "efficiencyPercent": 100,
+          "zoneFabricCm": 969.8,
+          "detailText": "LSP (PUTIH) 8 glr + LSB (BIRU) 12 glr (40 lapis)",
+          "colorStacks": [
+            {
+              "warna": "LSP (PUTIH)",
+              "stacks": 8,
+              "fabricLayers": 16
+            },
+            {
+              "warna": "LSB (BIRU)",
+              "stacks": 12,
+              "fabricLayers": 24
+            }
+          ]
+        }
+      ],
+      "spreadingSteps": [
+        "1. [LSP (PUTIH) ke-1] Bawah: Gelar 8 glr × 536.6 cm (0.0–536.6 cm · Zona 1–5)",
+        "2. [LSB (BIRU) ke-1] Bawah: Gelar 9 glr × 536.6 cm (0.0–536.6 cm · Zona 1–5)",
+        "3. [LSB (BIRU) ke-2] Bawah: Gelar 2 glr × 536.6 cm (0.0–536.6 cm · Zona 1–5)",
+        "4. [LSP (PUTIH) ke-1] Tengah: +2 glr × 488.1 cm (0.0–488.1 cm · Zona 1–4)",
+        "5. [LSH (HITAM) ke-1] Bawah: Gelar 7 glr × 344.5 cm (0.0–344.5 cm · Zona 1–3)",
+        "6. [LSH (HITAM) ke-1] Tengah: +1 glr × 196.5 cm (0.0–196.5 cm · Zona 1–2)",
+        "7. [LSB (BIRU) ke-1] Tengah: +1 glr × 196.5 cm (0.0–196.5 cm · Zona 1–2)",
+        "8. [LSH (HITAM) ke-1] Atas: +4 glr × 48.5 cm (0.0–48.5 cm · Zona 1)",
+        "9. [LSP (PUTIH) ke-1] Atas: +6 glr × 48.5 cm (0.0–48.5 cm · Zona 1)",
+        "10. [LSB (BIRU) ke-1] Tengah: +5 glr × 48.5 cm (0.0–48.5 cm · Zona 1)",
+        "11. [LSB (BIRU) ke-2] Tengah: +1 glr × 48.5 cm (0.0–48.5 cm · Zona 1)",
+        "12. [LSB (BIRU) ke-1] Tengah: +1 glr × 192.1 cm (344.5–536.6 cm · Zona 4–5)",
+        "13. [LSB (BIRU) ke-1] Atas: +2 glr × 143.6 cm (344.5–488.1 cm · Zona 4)",
+        "14. [LSB (BIRU) ke-2] Atas: +1 glr × 143.6 cm (344.5–488.1 cm · Zona 4)"
+      ],
+      "productionReport": {
+        "pcsJadi": 330,
+        "pcsPerSize": [
+          "L: 100",
+          "XL: 230"
+        ],
+        "bagianJadi": 1324,
+        "targetBagian": 1320,
+        "sisaBagian": 4,
+        "sisaDetail": [
+          "[LSB (BIRU)] XL DEPAN: +2 bagian",
+          "[LSB (BIRU)] XL BELAKANG: +2 bagian"
+        ],
+        "byColor": [
+          {
+            "warna": "LSP (PUTIH)",
+            "totalGelaran": 16,
+            "totalFabricCm": 5559.76,
+            "pcsJadi": 120,
+            "pcsPerSize": [
+              "L: 40",
+              "XL: 80"
+            ],
+            "sisaBagian": 0,
+            "cadanganPcsDetail": [],
+            "sisaLepasDetail": []
+          },
+          {
+            "warna": "LSB (BIRU)",
+            "totalGelaran": 18,
+            "totalFabricCm": 7012.56,
+            "pcsJadi": 150,
+            "pcsPerSize": [
+              "L: 60",
+              "XL: 90"
+            ],
+            "sisaBagian": 4,
+            "cadanganPcsDetail": [],
+            "sisaLepasDetail": [
+              "XL DEPAN: +2 bagian",
+              "XL BELAKANG: +2 bagian"
+            ]
+          },
+          {
+            "warna": "LSH (HITAM)",
+            "totalGelaran": 12,
+            "totalFabricCm": 2802.18,
+            "pcsJadi": 60,
+            "pcsPerSize": [
+              "XL: 60"
+            ],
+            "sisaBagian": 0,
+            "cadanganPcsDetail": [],
+            "sisaLepasDetail": []
+          }
+        ]
+      }
+    },
+    "layoutPelengkap": {
+      "design": [
+        {
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "kodePola": "POLA-LONGSLEEVE",
+          "linkDesign": "https://s3.alamjaya.tech/design-cdr/a7ce20b1-0c0e-4985-8f09-5a42724f9240-POLA_KAOS_JADI_FIX_1.cdr"
+        }
+      ],
+      "rollWidthCm": 112,
+      "sideMarginCm": 0,
+      "topBottomMarginCm": 0,
+      "gapCm": 0,
+      "allowRotation": false,
+      "totalLengthCm": 26.99,
+      "totalItemsPlaced": 3,
+      "placedItems": [
+        {
+          "fileName": "XL_bagian2.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 711,
+          "partLabel": "LENGAN KIRI",
+          "removeSubStaticId": 783,
+          "sheetIndex": 0,
+          "xCm": 0,
+          "yCm": 0,
+          "wCm": 21.5,
+          "hCm": 26.99,
+          "rotated": false,
+          "rotationDeg": 0,
+          "clipHalf": "right"
+        },
+        {
+          "fileName": "XL_bagian2.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 711,
+          "partLabel": "LENGAN KIRI",
+          "removeSubStaticId": 783,
+          "sheetIndex": 0,
+          "xCm": 90.5,
+          "yCm": 0,
+          "wCm": 21.5,
+          "hCm": 26.99,
+          "rotated": false,
+          "rotationDeg": 0,
+          "clipHalf": "left"
+        },
+        {
+          "fileName": "XL_bagian3.png",
+          "idDesignPola": "e8de7b22-172d-4b83-bed4-698a5aad3882",
+          "partId": 710,
+          "partLabel": "LENGAN KANAN",
+          "removeSubStaticId": 784,
+          "sheetIndex": 0,
+          "xCm": 21.5,
+          "yCm": 0,
+          "wCm": 43,
+          "hCm": 26.99,
+          "rotated": false,
+          "rotationDeg": 180
+        }
+      ],
+      "isTurbular": true,
+      "efficiencyPercent": 76.8,
+      "totalGelaran": 1,
+      "totalLapis": 2,
+      "totalKainMeter": 0.27,
+      "hasilSet": 2,
+      "cadanganSet": 0,
+      "targetSummary": "Pelengkap Sisa (+2 pcs utuh)",
+      "batchDetail": "Pelengkap Sisa → +2 pcs utuh (1 Zona · Total kain 0.27 m)",
+      "totalGelaranPerWarna": [
+        {
+          "warna": "BIRU",
+          "kainKe": 2,
+          "jumlahGelaran": 1
+        }
+      ],
+      "zones": [
+        {
+          "zoneIndex": 1,
+          "label": "Pelengkap Lengan XL",
+          "category": "sleeve",
+          "yStartCm": 0,
+          "yEndCm": 26.99,
+          "lengthCm": 26.99,
+          "stacks": 1,
+          "fabricLayers": 2,
+          "colorStacks": [
+            {
+              "warna": "LSB (BIRU)",
+              "stacks": 1,
+              "fabricLayers": 2
+            }
+          ],
+          "efficiencyPercent": 76.8,
+          "zoneFabricCm": 26.99,
+          "detailText": "3 pola pelengkap · 1 gelaran (2 lapis)"
+        }
+      ],
+      "spreadingSteps": [
+        "1. [LSB (BIRU) ke-2] Gelar 1 glr × 27.0 cm (0.0–27.0 cm · Zona 1)"
+      ],
+      "productionReport": {
+        "pcsJadi": 2,
+        "pcsPerSize": [
+          "[LSB (BIRU)] XL: +2"
+        ],
+        "bagianJadi": 4,
+        "targetBagian": 4,
+        "sisaBagian": 0,
+        "sisaDetail": [],
+        "byColor": [
+          {
+            "warna": "LSB (BIRU)",
+            "totalGelaran": 1,
+            "totalFabricCm": 26.99,
+            "pcsJadi": 2,
+            "pcsPerSize": [
+              "XL: +2 pcs"
+            ],
+            "sisaBagian": 0,
+            "cadanganPcsDetail": [
+              "XL: +2 pcs"
+            ],
+            "sisaLepasDetail": []
+          }
+        ]
+      }
+    }
+  }
+}
