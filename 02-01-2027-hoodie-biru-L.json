@@ -1,0 +1,25 @@
+{
+  "idPermintaanPola": "02012027-hod-4000-8000-000000000001",
+  "lebar": 180,
+  "marginX": 0,
+  "marginY": 0,
+  "gapCm": 0,
+  "isTurbular": false,
+  "pola": [
+    {
+      "idDesignPola": "f1a2b3c4-5d6e-47f8-9a0b-1c2d3e4f5a6b",
+      "kodePola": "POLA-HOODIE",
+      "linkDesign": "https://s3.alamjaya.tech/design-cdr/17aab421-3deb-4247-ab83-069314af777b-POLA_HODIE_BIAASA_FIX.cdr",
+      "permintaan": [
+        {
+          "idPermintaan": "02012027-1001-4000-8000-000000000001",
+          "kodeProduk": "HDB",
+          "kategoriSlug": "hoodie",
+          "warna": "BIRU",
+          "ukuran": "L",
+          "jumlah": 25
+        }
+      ]
+    }
+  ]
+}

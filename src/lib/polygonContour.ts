@@ -385,19 +385,111 @@ function largestComponentSize(data: Uint8Array, w: number, h: number): number {
 }
 
 /**
+ * Fills interior holes of a binary grid (e.g. outline-only garment patterns with
+ * floating size letters like "L" / "XL" inside) using 1-cell morphological closing
+ * so thin anti-aliased outlines never leak, without expanding the outer boundary!
+ */
+function fillPatternInterior(
+  grid: Uint8Array,
+  w: number,
+  h: number,
+): Uint8Array {
+  // 1) Dilate by 1 cell to bridge any 1-px hairline break in thin vector outlines
+  const closed = dilateGridBy1(grid, w, h);
+
+  // 2) Flood-fill exterior background from a 1-cell virtual border around (w, h)
+  const bw = w + 2;
+  const bh = h + 2;
+  const visited = new Uint8Array(bw * bh);
+  const queue = new Int32Array(bw * bh);
+  let head = 0;
+  let tail = 0;
+
+  const enqueue = (bx: number, by: number) => {
+    const idx = by * bw + bx;
+    if (visited[idx]) return;
+    if (bx >= 1 && bx <= w && by >= 1 && by <= h) {
+      if (closed[(by - 1) * w + (bx - 1)]) return;
+    }
+    visited[idx] = 1;
+    queue[tail++] = idx;
+  };
+
+  for (let bx = 0; bx < bw; bx++) {
+    enqueue(bx, 0);
+    enqueue(bx, bh - 1);
+  }
+  for (let by = 1; by < bh - 1; by++) {
+    enqueue(0, by);
+    enqueue(bw - 1, by);
+  }
+
+  while (head < tail) {
+    const cur = queue[head++];
+    const bx = cur % bw;
+    const by = (cur - bx) / bw;
+    if (bx > 0) enqueue(bx - 1, by);
+    if (bx + 1 < bw) enqueue(bx + 1, by);
+    if (by > 0) enqueue(bx, by - 1);
+    if (by + 1 < bh) enqueue(bx, by + 1);
+  }
+
+  // 3) Anything NOT visited from outside is inside the closed pattern
+  const filledDilated = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!visited[(y + 1) * bw + (x + 1)]) {
+        filledDilated[y * w + x] = 1;
+      }
+    }
+  }
+
+  // 4) Erode back by 1 cell (and union with original pixels) so the outer boundary
+  // sits tightly on the true cut line with ZERO forced outward cushion!
+  const tight = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = y * w + x;
+      if (grid[idx]) {
+        tight[idx] = 1;
+        continue;
+      }
+      if (!filledDilated[idx]) continue;
+      let allNeighborsSolid = true;
+      for (let dy = -1; dy <= 1 && allNeighborsSolid; dy++) {
+        const ny = y + dy;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx;
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h || !filledDilated[ny * w + nx]) {
+            allNeighborsSolid = false;
+            break;
+          }
+        }
+      }
+      if (allNeighborsSolid) tight[idx] = 1;
+    }
+  }
+  return tight;
+}
+
+/**
  * Converts an item's AlphaMask (or rectangular fallback) into a clean, centered,
  * counter-clockwise simple polygon in cm coordinates (origin = artwork center (0,0)),
  * suitable for `sparrow` / `jagua-rs`.
  *
- * Strictly conservative: EVERY solid pixel of EVERY element inside the design group
- * (including detached letters, flames, stars, and sharp corners) is guaranteed to lie
- * inside the returned polygon so designs NEVER overlap in Sparrow nesting!
+ * - `mode: "dtf"` (default): strictly conservative anti-overlap for DTF artwork
+ *   (1-cell outward dilation + outer-corner Convex Hull if detached elements exist).
+ * - `mode: "pattern"`: tight concave contour for Kain Finish garment patterns
+ *   (256px grid + interior flood-fill + zero forced outward dilation so cut lines
+ *   touch tightly at gapCm = 0 while still preserving concave curves).
  */
 export function extractSimplePolygonCm(
   mask: AlphaMask | undefined,
   wCm: number,
   hCm: number,
+  options?: { mode?: "dtf" | "pattern" },
 ): Point2D[] {
+  const isPatternMode = options?.mode === "pattern";
   const hw = wCm * 0.5;
   const hh = hCm * 0.5;
 
@@ -413,8 +505,8 @@ export function extractSimplePolygonCm(
     return rectPoly();
   }
 
-  // Downsample mask to ~128px max dimension for fast, smooth contour tracing
-  const maxDim = 128;
+  // Pattern mode uses higher 256px grid resolution for tight cut-line accuracy (~0.25 cm/cell)
+  const maxDim = isPatternMode ? 256 : 128;
   const scale = Math.min(1, maxDim / Math.max(mask.width, mask.height));
   const gw = Math.max(4, Math.round(mask.width * scale));
   const gh = Math.max(4, Math.round(mask.height * scale));
@@ -440,9 +532,11 @@ export function extractSimplePolygonCm(
     }
   }
 
-  // Dilate by 1 cell outward so polygon has a conservative outward cushion (~1-2 mm)
-  // and bridges 1-cell anti-aliasing gaps without shrinking sharp tips!
-  const dilated = dilateGridBy1(grid, gw, gh);
+  // Pattern mode: flood-fill closed outline interior without outward expansion.
+  // DTF mode: dilate by 1 cell outward for conservative anti-overlap cushion.
+  const dilated = isPatternMode
+    ? fillPatternInterior(grid, gw, gh)
+    : dilateGridBy1(grid, gw, gh);
   let totalDilatedSolid = 0;
   for (let i = 0; i < dilated.length; i++) if (dilated[i]) totalDilatedSolid++;
   if (totalDilatedSolid === 0) return rectPoly();
@@ -506,14 +600,17 @@ export function extractSimplePolygonCm(
     const traced = traceOuterBoundary(dilated, gw, gh);
     if (traced) {
       const rawRing = traced.map(toCm);
-      // Tighter conservative RDP tolerance (0.08–0.18 cm) so sharp corners don't get clipped inward
-      const eps = Math.max(0.08, Math.min(0.18, Math.min(wCm, hCm) * 0.004));
+      // Tighter conservative RDP tolerance so sharp corners don't get clipped inward
+      const eps = isPatternMode
+        ? Math.max(0.12, Math.min(0.28, Math.min(wCm, hCm) * 0.0045))
+        : Math.max(0.08, Math.min(0.18, Math.min(wCm, hCm) * 0.004));
       const simplified = simplifyClosedRing(rawRing, eps);
       if (
         isValidSimplePolygon(simplified) &&
-        origBoundaryCenters.every(([px, py]) =>
-          pointInOrOnPolygon(px, py, simplified),
-        )
+        (isPatternMode ||
+          origBoundaryCenters.every(([px, py]) =>
+            pointInOrOnPolygon(px, py, simplified),
+          ))
       ) {
         ring = simplified;
       }

@@ -79,7 +79,9 @@ async function packByItemQty(
     const qty = qtyById.get(it.id) ?? 0;
     if (qty <= 0) continue;
     const polygon = it.alphaMask
-      ? extractSimplePolygonCm(it.alphaMask, it.targetCm.w, it.targetCm.h)
+      ? extractSimplePolygonCm(it.alphaMask, it.targetCm.w, it.targetCm.h, {
+          mode: "pattern",
+        })
       : ([
           [-it.targetCm.w / 2, -it.targetCm.h / 2],
           [it.targetCm.w / 2, -it.targetCm.h / 2],

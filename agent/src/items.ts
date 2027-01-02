@@ -41,7 +41,9 @@ export function buildPackItem(
   const heightCm = Number((widthCm * (trimmedH / trimmedW)).toFixed(2));
 
   const mask = computeAlphaMask(data, png.width, trimBox, 24, 256);
-  const polygon = extractSimplePolygonCm(mask, widthCm, heightCm);
+  const polygon = extractSimplePolygonCm(mask, widthCm, heightCm, {
+    mode: "pattern",
+  });
 
   return {
     id: `${part.size}_${part.pageIndex}_${part.partId}`,
